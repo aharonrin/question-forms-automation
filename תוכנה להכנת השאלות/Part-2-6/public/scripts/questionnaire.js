@@ -1,0 +1,622 @@
+// Questionnaire Logic
+
+class Questionnaire {
+    constructor() {
+        this.questions = [];
+        this.currentQuestionIndex = 0;
+        this.answers = {};
+        this.importance = {};
+        this.init();
+    }
+
+    async init() {
+        // Verify user is logged in
+        if (!auth.isLoggedIn()) {
+            window.location.href = '/login.html';
+            return;
+        }
+
+        // Setup logout button
+        document.getElementById('logoutBtn').addEventListener('click', () => {
+            if (confirm('האם אתה בטוח שברצונך להתנתק?')) {
+                auth.logout();
+            }
+        });
+
+        // Reload the questionnaire in the chosen language when the user switches it
+        if (typeof i18n !== 'undefined') {
+            i18n.onChange = () => { this.currentQuestionIndex = 0; this.init(); };
+        }
+
+        // Load questions from API
+        await this.loadQuestions();
+
+        if (this.questions.length === 0) {
+            this.showError('לא נמצאו שאלות בשפה שנבחרה. בדוק שהשאלות נוצרו בדשבורד עבור שפה זו.');
+            return;
+        }
+
+        // Load saved answers if exist
+        this.loadSavedAnswers();
+
+        // Setup event listeners
+        this.setupEventListeners();
+
+        // Show first question
+        this.showCurrentQuestion();
+    }
+
+    async loadQuestions() {
+        try {
+            // Load questions for the currently selected system language (3 language sets)
+            const lang = (typeof i18n !== 'undefined') ? i18n.lang : 'he';
+            const response = await fetch(`/api/questions?language=${lang}`, {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('שגיאה בטעינת השאלות מ-API');
+            }
+
+            const apiQuestions = await response.json();
+
+            // Load categories
+            const categoriesResponse = await fetch('/api/categories', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            const categories = categoriesResponse.ok ? await categoriesResponse.json() : [];
+            const categoryMap = {};
+            categories.forEach(c => {
+                categoryMap[c.categoryId] = c.name;
+            });
+
+            // Transform API questions to expected format
+            this.questions = apiQuestions.map(q => {
+                let options = q.options || [];
+                // rating questions present a 1-5 scale
+                if (q.type === 'rating' && options.length === 0) {
+                    options = ['1', '2', '3', '4', '5'];
+                }
+                return {
+                    id: q.questionId,
+                    questionText: q.text,
+                    category: categoryMap[q.categoryId] || 'ללא קטגוריה',
+                    categoryId: q.categoryId,
+                    answerType: this.mapQuestionType(q.type),
+                    type: q.type,
+                    required: q.required !== false,
+                    hasImportanceRating: true,
+                    options: options,
+                    dateCalendar: q.dateCalendar || 'both'
+                };
+            });
+
+            console.log(`✅ Loaded ${this.questions.length} questions from API`);
+        } catch (error) {
+            console.error('Error loading questions:', error);
+            this.showError(`שגיאה בטעינת השאלות: ${error.message}`);
+        }
+    }
+
+    mapQuestionType(type) {
+        const typeMap = {
+            'text': 'short_text',
+            'yes-no': 'multiple_choice',
+            'multiple': 'multiple_choice',
+            'number': 'number',
+            'phone': 'phone',
+            'date': 'date',
+            'rating': 'multiple_choice'
+        };
+        return typeMap[type] || 'short_text';
+    }
+
+    loadSavedAnswers() {
+        try {
+            const saved = localStorage.getItem('questionnaireAnswers');
+            if (saved) {
+                const data = JSON.parse(saved);
+                this.answers = data.answers || {};
+                this.importance = data.importance || {};
+                console.log('✅ Loaded saved answers');
+            }
+        } catch (error) {
+            console.error('Error loading saved answers:', error);
+        }
+    }
+
+    setupEventListeners() {
+        document.getElementById('btnPrev').addEventListener('click', () => this.previousQuestion());
+        document.getElementById('btnNext').addEventListener('click', () => this.nextQuestion());
+        document.getElementById('skipQuestion').addEventListener('click', () => this.skipQuestion());
+
+        document.getElementById('btnViewDashboard').addEventListener('click', () => {
+            window.location.href = '/dashboard.html';
+        });
+    }
+
+    showCurrentQuestion() {
+        const loadingScreen = document.getElementById('loadingScreen');
+        const questionnaireScreen = document.getElementById('questionnaireScreen');
+        const completionScreen = document.getElementById('completionScreen');
+
+        // Hide all screens
+        loadingScreen.style.display = 'none';
+        questionnaireScreen.style.display = 'none';
+        completionScreen.style.display = 'none';
+
+        // Check if questionnaire is complete
+        if (this.currentQuestionIndex >= this.questions.length) {
+            this.showCompletionScreen();
+            return;
+        }
+
+        // Show questionnaire screen
+        questionnaireScreen.style.display = 'block';
+
+        const question = this.questions[this.currentQuestionIndex];
+        const questionIndex = this.currentQuestionIndex + 1;
+
+        // Update progress
+        document.getElementById('progressText').textContent =
+            `שאלה ${questionIndex} מתוך ${this.questions.length}`;
+        document.getElementById('progressFill').style.width =
+            `${(questionIndex / this.questions.length) * 100}%`;
+
+        // Update question info
+        document.getElementById('questionNumber').textContent =
+            `שאלה #${questionIndex}`;
+        document.getElementById('questionCategory').textContent =
+            question.category || 'קטגוריה כללית';
+        document.getElementById('questionText').textContent = question.questionText;
+
+        // Clear answer area
+        document.getElementById('answerArea').innerHTML = '';
+        document.getElementById('messageContainer').innerHTML = '';
+
+        // Render answer options based on answer type
+        this.renderAnswerOptions(question);
+
+        // Update button states
+        document.getElementById('btnPrev').disabled = this.currentQuestionIndex === 0;
+        document.getElementById('btnNext').disabled = !this.isCurrentQuestionAnswered();
+
+        // Show skip question link if question is not required
+        const skipBtn = document.getElementById('skipQuestion');
+        skipBtn.style.display = question.required ? 'none' : 'block';
+    }
+
+    renderAnswerOptions(question) {
+        const answerArea = document.getElementById('answerArea');
+        const answerType = question.answerType || 'short_text';
+        const savedAnswer = this.answers[question.id];
+
+        switch (answerType) {
+            case 'short_text':
+                this.renderTextInput(answerArea, question, false);
+                break;
+            case 'long_text':
+                this.renderTextInput(answerArea, question, true);
+                break;
+            case 'multiple_choice':
+                this.renderMultipleChoice(answerArea, question);
+                break;
+            case 'number':
+                this.renderNumberInput(answerArea, question);
+                break;
+            case 'date':
+                this.renderDateInput(answerArea, question);
+                break;
+            case 'phone':
+                this.renderPhoneInput(answerArea, question);
+                break;
+            default:
+                this.renderTextInput(answerArea, question, false);
+        }
+
+        // Render importance scale if needed
+        if (question.hasImportanceRating) {
+            this.renderImportanceScale(answerArea, question);
+        }
+    }
+
+    renderTextInput(container, question, isLong) {
+        const self = this;
+        const savedAnswer = this.answers[question.id] || '';
+        const inputType = isLong ? 'textarea' : 'input';
+        const inputClass = isLong ? 'textarea-input' : 'text-input';
+
+        let html = '';
+        if (isLong) {
+            html = `<textarea class="${inputClass}" id="answer_${question.id}" placeholder="הקלד את תשובתך...">${savedAnswer}</textarea>`;
+        } else {
+            html = `<input type="text" class="${inputClass}" id="answer_${question.id}" placeholder="הקלד את תשובתך..." value="${savedAnswer}">`;
+        }
+
+        container.innerHTML = html;
+
+        // Add change event listener with proper context binding
+        const input = container.querySelector(`#answer_${question.id}`);
+        if (input) {
+            input.addEventListener('change', function(e) {
+                self.saveAnswer(question.id, e.target.value);
+                document.getElementById('btnNext').disabled = false;
+            });
+            input.addEventListener('input', function(e) {
+                self.saveAnswer(question.id, e.target.value);
+                document.getElementById('btnNext').disabled = !self.isCurrentQuestionAnswered();
+            });
+        }
+    }
+
+    renderMultipleChoice(container, question) {
+        const self = this;
+        const savedAnswer = this.answers[question.id];
+        const options = question.options || [];
+
+        let html = '<div class="answer-group">';
+        options.forEach((option, idx) => {
+            const isSelected = savedAnswer === option;
+            const checkedClass = isSelected ? 'selected' : '';
+            html += `
+                <label class="answer-label ${checkedClass}">
+                    <input
+                        type="radio"
+                        name="answer_${question.id}"
+                        value="${option}"
+                        ${isSelected ? 'checked' : ''}
+                    >
+                    <div class="answer-text">${option}</div>
+                </label>
+            `;
+        });
+        html += '</div>';
+
+        container.innerHTML = html;
+
+        // Add change event listeners with proper context
+        const radios = container.querySelectorAll('input[type="radio"]');
+        radios.forEach(radio => {
+            radio.addEventListener('change', function(e) {
+                self.saveAnswer(question.id, e.target.value);
+                console.log(`✅ Answer saved for ${question.id}: ${e.target.value}`);
+                // Update UI
+                container.querySelectorAll('.answer-label').forEach(label => {
+                    label.classList.remove('selected');
+                });
+                e.target.closest('.answer-label').classList.add('selected');
+                document.getElementById('btnNext').disabled = false;
+            });
+        });
+    }
+
+    renderNumberInput(container, question) {
+        const self = this;
+        const savedAnswer = this.answers[question.id] || '';
+
+        // type=text (not number) so leading zeros are preserved exactly as entered
+        const html = `
+            <input
+                type="text"
+                inputmode="numeric"
+                class="number-input"
+                id="answer_${question.id}"
+                placeholder="הקלד מספר"
+                value="${savedAnswer}"
+            >
+            <small style="color:#888; display:block; margin-top:0.3rem;">המספר יישמר בדיוק כפי שהוקלד (כולל אפסים בהתחלה).</small>
+        `;
+
+        container.innerHTML = html;
+
+        const input = container.querySelector(`#answer_${question.id}`);
+        input.addEventListener('input', function(e) {
+            // keep digits only, preserve leading zeros (no numeric coercion)
+            const cleaned = e.target.value.replace(/[^0-9]/g, '');
+            if (cleaned !== e.target.value) e.target.value = cleaned;
+            self.saveAnswer(question.id, e.target.value);
+            document.getElementById('btnNext').disabled = !self.isCurrentQuestionAnswered();
+        });
+    }
+
+    renderDateInput(container, question) {
+        const cal = question.dateCalendar || 'both';
+
+        let calSelector = '';
+        if (cal === 'both') {
+            calSelector = `
+                <div style="margin-bottom:0.75rem;">
+                    <strong style="display:block; margin-bottom:0.4rem;">בחר לוח שנה:</strong>
+                    <label style="margin-left:1.5rem; cursor:pointer;">
+                        <input type="radio" name="cal_${question.id}" value="gregorian" checked> לועזי
+                    </label>
+                    <label style="cursor:pointer;">
+                        <input type="radio" name="cal_${question.id}" value="hebrew"> עברי
+                    </label>
+                </div>`;
+        }
+
+        container.innerHTML = `
+            ${calSelector}
+            <div id="dateEntry_${question.id}"></div>
+            <div id="dateResult_${question.id}" style="margin-top:0.75rem; font-size:0.95rem;"></div>
+        `;
+
+        const initialCal = cal === 'hebrew' ? 'hebrew' : 'gregorian';
+        this.renderDateEntry(question, initialCal);
+
+        if (cal === 'both') {
+            container.querySelectorAll(`input[name="cal_${question.id}"]`).forEach(r => {
+                r.addEventListener('change', (e) => this.renderDateEntry(question, e.target.value));
+            });
+        }
+    }
+
+    renderDateEntry(question, calendar) {
+        const self = this;
+        const entry = document.getElementById(`dateEntry_${question.id}`);
+        const result = document.getElementById(`dateResult_${question.id}`);
+        if (result) result.innerHTML = '';
+
+        if (calendar === 'gregorian') {
+            entry.innerHTML = `<input type="date" class="date-input" id="dateInput_${question.id}">`;
+            const inp = document.getElementById(`dateInput_${question.id}`);
+            inp.addEventListener('change', () => {
+                if (inp.value) self.convertAndStoreDate(question, 'gregorian', inp.value);
+            });
+        } else {
+            const months = { 1:'ניסן',2:'אייר',3:'סיוון',4:'תמוז',5:'אב',6:'אלול',7:'תשרי',8:'חשוון',9:'כסלו',10:'טבת',11:'שבט',12:'אדר',13:'אדר ב׳' };
+            const monthOpts = Object.entries(months).map(([n, nm]) => `<option value="${n}">${nm}</option>`).join('');
+            let dayOpts = '<option value="">יום</option>';
+            for (let d = 1; d <= 30; d++) dayOpts += `<option value="${d}">${d}</option>`;
+            entry.innerHTML = `
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                    <select id="hDay_${question.id}" style="padding:0.5rem;">${dayOpts}</select>
+                    <select id="hMonth_${question.id}" style="padding:0.5rem;"><option value="">חודש</option>${monthOpts}</select>
+                    <input type="number" id="hYear_${question.id}" placeholder="שנה עברית (5760)" style="padding:0.5rem; width:150px;">
+                </div>`;
+            const trigger = () => {
+                const d = document.getElementById(`hDay_${question.id}`).value;
+                const m = document.getElementById(`hMonth_${question.id}`).value;
+                const y = document.getElementById(`hYear_${question.id}`).value;
+                if (d && m && y) self.convertAndStoreDate(question, 'hebrew', `${y}-${m}-${d}`);
+            };
+            document.getElementById(`hDay_${question.id}`).addEventListener('change', trigger);
+            document.getElementById(`hMonth_${question.id}`).addEventListener('change', trigger);
+            document.getElementById(`hYear_${question.id}`).addEventListener('input', trigger);
+        }
+    }
+
+    async convertAndStoreDate(question, fromCal, dateStr) {
+        const result = document.getElementById(`dateResult_${question.id}`);
+        try {
+            const r = await fetch('/api/convert-date', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ date: dateStr, from: fromCal })
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'תאריך לא תקין');
+            // Store the Gregorian ISO as the canonical answer (consistent for matching).
+            this.saveAnswer(question.id, d.gregorian.iso);
+            // Keep both calendars for display/profile.
+            this.dateDetails = this.dateDetails || {};
+            this.dateDetails[question.id] = { gregorian: d.gregorian.iso, hebrew: d.hebrew.iso, display: { g: d.gregorian.display, h: d.hebrew.display } };
+            result.innerHTML = `🗓️ לועזי: <strong>${d.gregorian.display}</strong> &nbsp;|&nbsp; עברי: <strong>${d.hebrew.display}</strong>`;
+            document.getElementById('btnNext').disabled = !this.isCurrentQuestionAnswered();
+        } catch (e) {
+            result.innerHTML = `<span style="color:#ef4444;">❌ ${e.message}</span>`;
+            this.saveAnswer(question.id, '');
+            document.getElementById('btnNext').disabled = true;
+        }
+    }
+
+    isValidPhone(value) {
+        // Must start with 0 (local) or + (international), then digits only. 9-15 digits total.
+        return /^(0\d{8,9}|\+\d{9,14})$/.test(value);
+    }
+
+    renderPhoneInput(container, question) {
+        const self = this;
+        const savedAnswer = this.answers[question.id] || '';
+
+        const html = `
+            <input
+                type="tel"
+                class="phone-input"
+                id="answer_${question.id}"
+                placeholder="05XXXXXXXX או ‎+972XXXXXXXXX"
+                value="${savedAnswer}"
+            >
+            <small id="phoneHint_${question.id}" style="display:block; margin-top:0.3rem; color:#888;">המספר חייב להתחיל ב-0 או ב-‎+‎ (בינלאומי).</small>
+        `;
+
+        container.innerHTML = html;
+
+        const input = container.querySelector(`#answer_${question.id}`);
+        const hint = container.querySelector(`#phoneHint_${question.id}`);
+
+        const update = () => {
+            // allow only a leading + and digits
+            let v = input.value.replace(/(?!^)\+/g, '').replace(/[^0-9+]/g, '');
+            if (v !== input.value) input.value = v;
+            const valid = this.isValidPhone(v);
+            if (!v) {
+                hint.textContent = 'המספר חייב להתחיל ב-0 או ב-+ (בינלאומי).';
+                hint.style.color = '#888';
+            } else if (valid) {
+                hint.textContent = '✅ מספר טלפון תקין';
+                hint.style.color = '#10b981';
+            } else {
+                hint.textContent = '❌ מספר לא תקין — חייב להתחיל ב-0 או +';
+                hint.style.color = '#ef4444';
+            }
+            // only save a valid number as the answer
+            this.saveAnswer(question.id, valid ? v : '');
+            document.getElementById('btnNext').disabled = !this.isCurrentQuestionAnswered();
+        };
+
+        input.addEventListener('input', update);
+        if (savedAnswer) update();
+    }
+
+    renderImportanceScale(container, question) {
+        const savedImportance = this.importance[question.id] || '';
+
+        let html = '<div style="margin-top: 1.5rem;"><label style="display: block; margin-bottom: 0.5rem;">חשיבות:</label>';
+        html += '<div class="importance-group">';
+
+        for (let i = 1; i <= 5; i++) {
+            const isSelected = savedImportance == i ? 'selected' : '';
+            html += `
+                <button
+                    type="button"
+                    class="importance-btn ${isSelected}"
+                    data-importance="${i}"
+                    onclick="return false;"
+                >
+                    ${i}
+                </button>
+            `;
+        }
+
+        html += '</div></div>';
+        // Use insertAdjacentHTML (not innerHTML +=) so existing inputs keep their event listeners
+        container.insertAdjacentHTML('beforeend', html);
+
+        // Add click handlers
+        const buttons = container.querySelectorAll('.importance-btn');
+        buttons.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                const importance = btn.dataset.importance;
+                this.saveImportance(question.id, importance);
+                // Update UI
+                container.querySelectorAll('.importance-btn').forEach(b => {
+                    b.classList.remove('selected');
+                });
+                btn.classList.add('selected');
+            });
+        });
+    }
+
+    saveAnswer(questionId, answer) {
+        this.answers[questionId] = answer;
+        this.persistAnswers();
+        console.log(`✅ Answer saved for question ${questionId}`);
+    }
+
+    saveImportance(questionId, importance) {
+        this.importance[questionId] = importance;
+        this.persistAnswers();
+        console.log(`✅ Importance saved for question ${questionId}: ${importance}`);
+    }
+
+    persistAnswers() {
+        try {
+            const data = {
+                answers: this.answers,
+                importance: this.importance,
+                savedAt: new Date().toISOString(),
+                candidateId: auth.getUser().userId
+            };
+            localStorage.setItem('questionnaireAnswers', JSON.stringify(data));
+        } catch (error) {
+            console.error('Error saving answers:', error);
+        }
+    }
+
+    isCurrentQuestionAnswered() {
+        const question = this.questions[this.currentQuestionIndex];
+        if (!question) return false;
+        const a = this.answers[question.id];
+        return a !== undefined && a !== '';
+    }
+
+    nextQuestion() {
+        const question = this.questions[this.currentQuestionIndex];
+
+        if (question.required && !this.isCurrentQuestionAnswered()) {
+            this.showError('בבקשה מלא את השאלה לפני המעבר לשאלה הבאה');
+            return;
+        }
+
+        this.currentQuestionIndex++;
+        this.showCurrentQuestion();
+    }
+
+    previousQuestion() {
+        if (this.currentQuestionIndex > 0) {
+            this.currentQuestionIndex--;
+            this.showCurrentQuestion();
+        }
+    }
+
+    skipQuestion() {
+        const question = this.questions[this.currentQuestionIndex];
+        if (!question.required) {
+            this.answers[question.id] = 'SKIPPED';
+            this.nextQuestion();
+        }
+    }
+
+    showCompletionScreen() {
+        document.getElementById('questionnaireScreen').style.display = 'none';
+        document.getElementById('completionScreen').style.display = 'block';
+
+        // Save to backend
+        this.submitAnswers();
+    }
+
+    async submitAnswers() {
+        try {
+            const response = await fetch('/api/candidates/submit-questionnaire', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${auth.getToken()}`
+                },
+                body: JSON.stringify({
+                    answers: this.answers,
+                    importance: this.importance,
+                    dateDetails: this.dateDetails || {},
+                    completedAt: new Date().toISOString()
+                })
+            });
+
+            const data = await response.json();
+
+            if (response.ok) {
+                console.log('✅ Questionnaire submitted successfully');
+                // Clear localStorage
+                localStorage.removeItem('questionnaireAnswers');
+            } else {
+                console.warn('⚠️ Server warning:', data.message);
+            }
+        } catch (error) {
+            console.error('Error submitting questionnaire:', error);
+            // Still show completion screen even if submission fails
+        }
+    }
+
+    showError(message) {
+        const container = document.getElementById('messageContainer');
+        container.innerHTML = `<div class="error-message">❌ ${message}</div>`;
+    }
+
+    showSuccess(message) {
+        const container = document.getElementById('messageContainer');
+        container.innerHTML = `<div class="success-message">✅ ${message}</div>`;
+    }
+}
+
+// Initialize questionnaire when page loads
+let questionnaire;
+document.addEventListener('DOMContentLoaded', () => {
+    questionnaire = new Questionnaire();
+});

@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>דשבורד מנהלים - מערכת שידוכים</title>
+    <link rel="stylesheet" href="/styles/main.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .dashboard-container {
+            max-width: 1600px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 2rem;
+            margin-bottom: 2rem;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+            border-top: 4px solid #667eea;
+        }
+
+        .stat-card.success {
+            border-top-color: #10b981;
+        }
+
+        .stat-card.warning {
+            border-top-color: #f59e0b;
+        }
+
+        .stat-card.danger {
+            border-top-color: #ef4444;
+        }
+
+        .stat-label {
+            color: #666;
+            font-size: 0.9rem;
+            margin-bottom: 0.5rem;
+            font-weight: 500;
+        }
+
+        .stat-value {
+            font-size: 2.5rem;
+            font-weight: 700;
+            color: #333;
+            margin-bottom: 0.5rem;
+        }
+
+        .stat-trend {
+            font-size: 0.85rem;
+            color: #10b981;
+        }
+
+        .stat-trend.negative {
+            color: #ef4444;
+        }
+
+        .chart-section {
+            background: white;
+            padding: 2rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+            margin-bottom: 2rem;
+        }
+
+        .chart-section h3 {
+            margin-top: 0;
+            color: #333;
+            margin-bottom: 1.5rem;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 400px;
+            margin-bottom: 2rem;
+        }
+
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 2rem;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 2rem;
+            border-bottom: 2px solid #e0e0e0;
+            background: white;
+            padding: 1rem;
+            border-radius: 10px;
+        }
+
+        .tab-btn {
+            padding: 0.75rem 1.5rem;
+            background: none;
+            border: none;
+            border-bottom: 3px solid transparent;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: 600;
+            color: #666;
+            transition: all 0.3s;
+        }
+
+        .tab-btn.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .report-section {
+            background: white;
+            padding: 2rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+        }
+
+        .report-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1rem;
+        }
+
+        .report-table thead {
+            background: #f8f9fa;
+            border-bottom: 2px solid #e0e0e0;
+        }
+
+        .report-table th {
+            padding: 1rem;
+            text-align: right;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .report-table td {
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .report-table tbody tr:hover {
+            background: #f8f9ff;
+        }
+
+        .btn-export {
+            padding: 0.75rem 1.5rem;
+            background: #10b981;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 1rem;
+        }
+
+        .btn-export:hover {
+            background: #059669;
+        }
+
+        .settings-form {
+            max-width: 600px;
+            background: white;
+            padding: 2rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+        }
+
+        .form-group {
+            margin-bottom: 1.5rem;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .form-group input,
+        .form-group select,
+        .form-group textarea {
+            width: 100%;
+            padding: 0.75rem;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-family: inherit;
+            direction: rtl;
+        }
+
+        .form-group input:focus,
+        .form-group select:focus,
+        .form-group textarea:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .btn-save {
+            padding: 0.75rem 2rem;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-save:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+        }
+
+        .loading {
+            text-align: center;
+            padding: 2rem;
+            color: #666;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 2rem;
+            color: #999;
+        }
+
+        .message-container {
+            margin-bottom: 1rem;
+        }
+
+        .success-message {
+            background: #d1fae5;
+            color: #065f46;
+            padding: 1rem;
+            border-radius: 5px;
+            border-right: 4px solid #10b981;
+        }
+
+        .error-message {
+            background: #fee2e2;
+            color: #991b1b;
+            padding: 1rem;
+            border-radius: 5px;
+            border-right: 4px solid #ef4444;
+        }
+
+        .section-title {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #333;
+            margin-bottom: 2rem;
+            padding-bottom: 1rem;
+            border-bottom: 2px solid #e0e0e0;
+        }
+    </style>
+</head>
+<body>
+    <header class="navbar">
+        <div class="navbar-left">
+            <h1>📊 דשבורד מנהלים</h1>
+        </div>
+        <div class="navbar-right">
+            <button id="logoutBtn" class="btn-logout">התנתקות</button>
+        </div>
+    </header>
+
+    <div class="dashboard-container">
+        <!-- Messages -->
+        <div id="messageContainer"></div>
+
+        <!-- Tabs -->
+        <div class="tabs">
+            <button class="tab-btn active" data-tab="overview">
+                📊 סקירה כללית
+            </button>
+            <button class="tab-btn" data-tab="analytics">
+                📈 ניתוחים
+            </button>
+            <button class="tab-btn" data-tab="reports">
+                📄 דוחות
+            </button>
+            <button class="tab-btn" data-tab="settings">
+                ⚙️ הגדרות
+            </button>
+        </div>
+
+        <!-- Tab 1: Overview -->
+        <div id="overview" class="tab-content active">
+            <h2 class="section-title">סקירה כללית</h2>
+
+            <!-- Statistics Cards -->
+            <div class="dashboard-grid" id="statsContainer">
+                <div class="loading">⏳ טוען נתונים...</div>
+            </div>
+
+            <!-- Quick Stats Section -->
+            <div class="chart-section">
+                <h3>📊 סטטיסטיקות בזמן אמת</h3>
+                <div class="charts-grid">
+                    <div class="chart-container">
+                        <canvas id="statusChart"></canvas>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="genderChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 2: Analytics -->
+        <div id="analytics" class="tab-content">
+            <h2 class="section-title">ניתוחים מתקדמים</h2>
+
+            <div class="chart-section">
+                <h3>📈 התפלגות מועמדים לפי סטטוס</h3>
+                <div class="chart-container">
+                    <canvas id="trendChart"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-section">
+                <h3>💑 סטטיסטיקות התאמות</h3>
+                <div class="charts-grid">
+                    <div class="chart-container">
+                        <canvas id="matchesChart"></canvas>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="matchPercentageChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 3: Reports -->
+        <div id="reports" class="tab-content">
+            <h2 class="section-title">דוחות</h2>
+
+            <div class="report-section">
+                <h3>📄 דוח מועמדים</h3>
+                <button class="btn-export" id="btnExportCandidates">💾 ייצא לExcel</button>
+
+                <table class="report-table" id="candidatesReport">
+                    <thead>
+                        <tr>
+                            <th>שם מועמד</th>
+                            <th>מין</th>
+                            <th>סטטוס</th>
+                            <th>תאריך הוספה</th>
+                            <th>התאמות</th>
+                        </tr>
+                    </thead>
+                    <tbody id="candidatesReportBody">
+                        <tr>
+                            <td colspan="5" style="text-align: center;">⏳ טוען נתונים...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Tab 4: Settings -->
+        <div id="settings" class="tab-content">
+            <h2 class="section-title">⚙️ הגדרות מערכת</h2>
+
+            <div class="settings-form">
+                <div class="form-group">
+                    <label for="systemName">שם המערכת</label>
+                    <input type="text" id="systemName" placeholder="מערכת שידוכים">
+                </div>
+
+                <div class="form-group">
+                    <label for="adminEmail">דוא"ל מנהל</label>
+                    <input type="email" id="adminEmail" placeholder="admin@example.com">
+                </div>
+
+                <div class="form-group">
+                    <label for="maxMatchPercentage">אחוז התאמה מינימלי</label>
+                    <input type="number" id="maxMatchPercentage" placeholder="70" min="0" max="100">
+                </div>
+
+                <div class="form-group">
+                    <label for="matchTimeout">זמן תוקף הצעה (ימים)</label>
+                    <input type="number" id="matchTimeout" placeholder="7" min="1">
+                </div>
+
+                <div class="form-group">
+                    <label for="systemDescription">תיאור המערכת</label>
+                    <textarea id="systemDescription" placeholder="תיאור המערכת..."></textarea>
+                </div>
+
+                <button class="btn-save" id="btnSaveSettings">💾 שמור הגדרות</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/scripts/auth.js"></script>
+    <script src="/scripts/admin-dashboard.js"></script>
+</body>
+</html>

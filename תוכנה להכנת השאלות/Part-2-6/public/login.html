@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מערכת שידוכים - התחברות</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            direction: rtl;
+        }
+
+        .login-container {
+            background: white;
+            padding: 3rem;
+            border-radius: 10px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .logo {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        .logo h1 {
+            color: #667eea;
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .logo p {
+            color: #666;
+            font-size: 0.9rem;
+        }
+
+        .form-group {
+            margin-bottom: 1.5rem;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 0.5rem;
+            color: #333;
+            font-weight: 500;
+        }
+
+        input[type="text"],
+        input[type="password"] {
+            width: 100%;
+            padding: 0.75rem;
+            border: 2px solid #e0e0e0;
+            border-radius: 5px;
+            font-size: 1rem;
+            transition: border-color 0.3s;
+            direction: rtl;
+        }
+
+        input[type="text"]:focus,
+        input[type="password"]:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .login-btn {
+            width: 100%;
+            padding: 0.75rem;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .login-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        .login-btn:active {
+            transform: translateY(0);
+        }
+
+        .login-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .error-message {
+            display: none;
+            background: #fee;
+            color: #c33;
+            padding: 0.75rem;
+            border-radius: 5px;
+            margin-bottom: 1rem;
+            border-right: 4px solid #c33;
+        }
+
+        .error-message.show {
+            display: block;
+        }
+
+        .demo-info {
+            background: #f0f4ff;
+            padding: 1rem;
+            border-radius: 5px;
+            margin-top: 1.5rem;
+            font-size: 0.85rem;
+            color: #555;
+            border-right: 4px solid #667eea;
+        }
+
+        .demo-info h3 {
+            color: #667eea;
+            margin-bottom: 0.5rem;
+            font-size: 0.95rem;
+        }
+
+        .demo-info p {
+            margin-bottom: 0.3rem;
+            direction: rtl;
+        }
+
+        .loading-spinner {
+            display: none;
+            margin-right: 0.5rem;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .forgot-password {
+            text-align: center;
+            margin-top: 1rem;
+        }
+
+        .forgot-password a {
+            color: #667eea;
+            text-decoration: none;
+            font-size: 0.9rem;
+        }
+
+        .forgot-password a:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="login-container">
+        <div class="logo">
+            <h1>💍 מערכת שידוכים</h1>
+            <p>התחברות למערכת</p>
+        </div>
+
+        <div class="error-message" id="errorMessage"></div>
+
+        <form id="loginForm">
+            <div class="form-group">
+                <label for="username">שם משתמש</label>
+                <input
+                    type="text"
+                    id="username"
+                    name="username"
+                    placeholder="הזן שם משתמש"
+                    required
+                    autocomplete="username"
+                >
+            </div>
+
+            <div class="form-group">
+                <label for="password">סיסמא</label>
+                <input
+                    type="password"
+                    id="password"
+                    name="password"
+                    placeholder="הזן סיסמא"
+                    required
+                    autocomplete="current-password"
+                >
+            </div>
+
+            <button type="submit" class="login-btn" id="loginBtn">
+                <span class="loading-spinner" id="loadingSpinner">⏳</span>
+                <span id="loginBtnText">🔓 כניסה</span>
+            </button>
+        </form>
+
+        <div class="forgot-password">
+            <a href="#" onclick="alert('תכונה זו תהיה זמינה בעדכון הבא'); return false;">
+                שכחתי סיסמא
+            </a>
+        </div>
+
+    </div>
+
+    <script src="/scripts/i18n.js"></script>
+    <script>
+        const loginForm = document.getElementById('loginForm');
+        const errorMessage = document.getElementById('errorMessage');
+        const loginBtn = document.getElementById('loginBtn');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const loginBtnText = document.getElementById('loginBtnText');
+
+        loginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errorMessage.classList.remove('show');
+
+            const username = document.getElementById('username').value.trim();
+            const password = document.getElementById('password').value;
+
+            if (!username || !password) {
+                showError('בבקשה מלא את כל השדות');
+                return;
+            }
+
+            try {
+                loginBtn.disabled = true;
+                loadingSpinner.style.display = 'inline';
+
+                // If the page is opened directly as a file (file://), relative URLs
+                // can't be resolved — fall back to the local server explicitly.
+                const apiBase = window.location.protocol === 'http:' || window.location.protocol === 'https:'
+                    ? ''
+                    : 'http://localhost:5000';
+
+                const response = await fetch(`${apiBase}/api/auth/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ username, password })
+                });
+
+                console.log('Response status:', response.status);
+                const data = await response.json();
+                console.log('Response data:', data);
+
+                if (!response.ok) {
+                    showError(data.error || 'שגיאה בהתחברות');
+                    loginBtn.disabled = false;
+                    loadingSpinner.style.display = 'none';
+                    return;
+                }
+
+                // Save token to localStorage
+                localStorage.setItem('token', data.token);
+                localStorage.setItem('user', JSON.stringify(data.user));
+                console.log('✅ Login successful!');
+
+                // Redirect to dashboard via the server, so all relative API
+                // calls on the dashboard resolve correctly (even if login was
+                // opened directly as a file).
+                setTimeout(() => {
+                    window.location.href = `${apiBase}/dashboard.html`;
+                }, 500);
+
+            } catch (error) {
+                console.error('❌ Login error:', error);
+                showError(`שגיאה בחיבור לשרת: ${error.message}`);
+                loginBtn.disabled = false;
+                loadingSpinner.style.display = 'none';
+            }
+        });
+
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.add('show');
+        }
+
+        // Check if already logged in
+        window.addEventListener('load', () => {
+            const token = localStorage.getItem('token');
+            if (token) {
+                const base = window.location.protocol === 'http:' || window.location.protocol === 'https:'
+                    ? ''
+                    : 'http://localhost:5000';
+                window.location.href = `${base}/dashboard.html`;
+            }
+        });
+    </script>
+</body>
+</html>

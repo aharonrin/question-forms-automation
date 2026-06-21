@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>דשבורד - מערכת שידוכים</title>
+    <link rel="stylesheet" href="/styles/main.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <header class="navbar">
+            <div class="navbar-left">
+                <h1>💍 מערכת שידוכים</h1>
+            </div>
+            <div class="navbar-right">
+                <span id="userDisplay"></span>
+                <button id="logoutBtn" class="btn-logout">התנתקות</button>
+            </div>
+        </header>
+
+        <div class="main-content">
+            <aside class="sidebar">
+                <nav id="navMenu"></nav>
+            </aside>
+
+            <main class="content-area">
+                <div id="contentContainer"></div>
+            </main>
+        </div>
+    </div>
+
+    <script src="/scripts/auth.js"></script>
+    <script src="/scripts/i18n.js"></script>
+    <script src="/scripts/dashboard.js"></script>
+</body>
+</html>

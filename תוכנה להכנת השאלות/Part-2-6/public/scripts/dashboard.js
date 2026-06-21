@@ -1,0 +1,2831 @@
+// Dashboard logic
+
+class Dashboard {
+    constructor() {
+        this.currentView = 'home';
+        this.init();
+    }
+
+    async init() {
+        // Verify user is logged in
+        if (!auth.isLoggedIn()) {
+            window.location.href = '/login.html';
+            return;
+        }
+
+        // Sync language from the user's saved preference (first login on this device)
+        if (typeof i18n !== 'undefined') {
+            const user = auth.getUser();
+            if (user.language && !localStorage.getItem('appLang')) {
+                i18n.lang = user.language;
+                localStorage.setItem('appLang', user.language);
+            }
+            i18n.applyDirection();
+            i18n.renderSwitcher();
+
+            // Re-render chrome and current view when the system language changes
+            i18n.onChange = () => {
+                this.setupUI();
+                this.buildNavigation();
+                this.switchView(this.currentView || 'home');
+            };
+        }
+
+        this.setupUI();
+        this.buildNavigation();
+        this.showHomeView();
+    }
+
+    setupUI() {
+        // Setup logout button (translate label)
+        const logoutBtn = document.getElementById('logoutBtn');
+        if (typeof i18n !== 'undefined') logoutBtn.textContent = i18n.t('logout');
+        logoutBtn.onclick = () => {
+            if (confirm('האם אתה בטוח שברצונך להתנתק?')) {
+                auth.logout();
+            }
+        };
+
+        // Display user info
+        const user = auth.getUser();
+        const userDisplay = document.getElementById('userDisplay');
+        userDisplay.innerHTML = `
+            <div class="user-info">
+                <span>${user.profile?.firstName || user.username}</span>
+                <small>(${this.getUserTypeLabel(user.userType)})</small>
+            </div>
+        `;
+    }
+
+    buildNavigation() {
+        const navMenu = document.getElementById('navMenu');
+        const user = auth.getUser();
+        const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
+
+        navMenu.innerHTML = `<h3>${T('menu')}</h3>`;
+
+        // Common menu items
+        const menuItems = [
+            { id: 'home', label: T('nav_home'), show: true },
+            { id: 'profile', label: T('nav_profile'), show: true },
+            { id: 'change-password', label: T('nav_change_password'), show: true }
+        ];
+
+        // Admin menus
+        if (['main_admin', 'admin'].includes(user.userType)) {
+            menuItems.push(
+                { id: 'users', label: T('nav_users'), show: auth.hasPermission('create_user') },
+                { id: 'categories', label: T('nav_categories'), show: auth.hasPermission('add_categories') },
+                { id: 'questions', label: T('nav_questions'), show: auth.hasPermission('add_question') },
+                { id: 'archive', label: T('nav_archive'), show: true }
+            );
+        }
+
+        // Matchmaker menus
+        if (['matchmaker', 'main_admin', 'admin'].includes(user.userType)) {
+            menuItems.push(
+                { id: 'candidates', label: T('nav_candidates'), show: auth.hasPermission('add_candidate') },
+                { id: 'matches', label: T('nav_matches'), show: auth.hasPermission('request_group_match') }
+            );
+        }
+
+        // Candidate menus
+        if (user.userType === 'candidate') {
+            menuItems.push(
+                { id: 'my-profile', label: T('nav_my_profile'), show: true },
+                { id: 'questionnaire', label: T('nav_questionnaire'), show: true },
+                { id: 'offers', label: T('nav_offers'), show: true }
+            );
+        }
+
+        // Back-office
+        if (user.userType === 'main_admin') {
+            menuItems.push(
+                { id: 'statistics', label: T('nav_statistics'), show: true },
+                { id: 'settings', label: T('nav_settings'), show: true }
+            );
+        }
+
+        const nav = document.createElement('ul');
+        menuItems.forEach(item => {
+            if (item.show) {
+                const li = document.createElement('li');
+                const a = document.createElement('a');
+                a.href = '#';
+                a.textContent = item.label;
+                a.onclick = (e) => {
+                    e.preventDefault();
+                    this.switchView(item.id);
+                };
+                li.appendChild(a);
+                nav.appendChild(li);
+            }
+        });
+
+        navMenu.appendChild(nav);
+    }
+
+    switchView(viewId) {
+        this.currentView = viewId;
+        const contentContainer = document.getElementById('contentContainer');
+
+        // Update active menu item
+        document.querySelectorAll('#navMenu a').forEach(a => {
+            a.classList.remove('active');
+        });
+        if (event && event.target) {
+            event.target.classList.add('active');
+        }
+
+        switch (viewId) {
+            case 'home':
+                this.showHomeView();
+                break;
+            case 'profile':
+                this.showProfileView();
+                break;
+            case 'change-password':
+                this.showChangePasswordView();
+                break;
+            case 'users':
+                this.showUsersView();
+                break;
+            case 'categories':
+                this.showCategoriesView();
+                break;
+            case 'questions':
+                this.showQuestionsView();
+                break;
+            case 'candidates':
+                this.showCandidatesView();
+                break;
+            case 'matches':
+                this.showMatchesView();
+                break;
+            case 'archive':
+                this.showArchiveView();
+                break;
+            case 'statistics':
+                this.showStatisticsView();
+                break;
+            case 'settings':
+                this.showSettingsView();
+                break;
+            default:
+                contentContainer.innerHTML = '<p>תצוגה זו עדיין לא פותחה</p>';
+        }
+    }
+
+    t(key) {
+        return (typeof i18n !== 'undefined') ? i18n.t(key) : key;
+    }
+
+    showHomeView() {
+        const contentContainer = document.getElementById('contentContainer');
+        const user = auth.getUser();
+
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('welcome')}</h2>
+                <p>${user.profile?.firstName || user.username}!</p>
+                <hr>
+                <p><strong>${this.t('role')}:</strong> ${this.getUserTypeLabel(user.userType)}</p>
+                <p><strong>${this.t('username')}:</strong> ${user.username}</p>
+                <p><strong>${this.t('permissions')}:</strong> ${user.permissions?.length || 0}</p>
+            </div>
+        `;
+    }
+
+    showProfileView() {
+        const contentContainer = document.getElementById('contentContainer');
+        const user = auth.getUser();
+
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('profile_title')}</h2>
+                <form id="profileForm">
+                    <div class="form-group">
+                        <label>${this.t('first_name')}</label>
+                        <input type="text" id="editFirstName" value="${user.profile?.firstName || ''}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('last_name')}</label>
+                        <input type="text" id="editLastName" value="${user.profile?.lastName || ''}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('phone')}</label>
+                        <input type="text" id="editPhone" value="${user.profile?.phone || ''}" placeholder="050-1234567" required style="width: 100%; padding: 0.75rem; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 1rem; direction: ltr;">
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('email')}</label>
+                        <input type="email" id="editEmail" value="${user.email || ''}" required>
+                    </div>
+                    <button type="submit" class="btn-primary">${this.t('save_changes')}</button>
+                </form>
+                <div id="profileMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('profileForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            try {
+                const response = await fetch(`/api/users/${user.userId}/profile`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${auth.getToken()}`
+                    },
+                    body: JSON.stringify({
+                        firstName: document.getElementById('editFirstName').value,
+                        lastName: document.getElementById('editLastName').value,
+                        phone: document.getElementById('editPhone').value,
+                        email: document.getElementById('editEmail').value
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || this.t('profile_update_error'));
+                }
+
+                this.showMessage(this.t('profile_updated'), 'success', 'profileMessage');
+
+                // Update local user data
+                auth.user.profile = data.profile;
+                auth.user.email = document.getElementById('editEmail').value;
+                localStorage.setItem('user', JSON.stringify(auth.user));
+            } catch (error) {
+                this.showMessage(error.message || this.t('profile_update_error'), 'error', 'profileMessage');
+            }
+        });
+    }
+
+    showChangePasswordView() {
+        const contentContainer = document.getElementById('contentContainer');
+
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('change_password_title')}</h2>
+                <form id="changePasswordForm">
+                    <div class="form-group">
+                        <label>${this.t('current_password')}</label>
+                        <input type="password" id="oldPassword" placeholder="${this.t('enter_current_password')}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('new_password')}</label>
+                        <input type="password" id="newPassword" placeholder="${this.t('enter_new_password')}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('confirm_password')}</label>
+                        <input type="password" id="confirmPassword" placeholder="${this.t('confirm_password')}" required>
+                    </div>
+                    <button type="submit" class="btn-primary">${this.t('change_password_btn')}</button>
+                </form>
+                <div id="passwordMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('changePasswordForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const newPassword = document.getElementById('newPassword').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+
+            if (newPassword !== confirmPassword) {
+                this.showMessage(this.t('passwords_no_match'), 'error');
+                return;
+            }
+
+            if (newPassword.length < 6) {
+                this.showMessage(this.t('password_min_length'), 'error');
+                return;
+            }
+
+            try {
+                await auth.changePassword(
+                    document.getElementById('oldPassword').value,
+                    newPassword
+                );
+                this.showMessage(this.t('password_changed'), 'success');
+                document.getElementById('changePasswordForm').reset();
+            } catch (error) {
+                this.showMessage(error.message || this.t('change_password_error'), 'error');
+            }
+        });
+    }
+
+    showUsersView() {
+        if (!auth.hasPermission('create_user')) {
+            document.getElementById('contentContainer').innerHTML = `<p>${this.t('no_permission')}</p>`;
+            return;
+        }
+
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>👥 ניהול משתמשים</h2>
+                <div style="margin-bottom: 1.5rem;">
+                    <button class="btn-primary" onclick="dashboard.showCreateUserForm()" style="margin-left: 0.5rem;">+ יצירת משתמש חדש</button>
+                    <button class="btn-primary" onclick="dashboard.showUserManagement()">⚙️ ניהול משתמשים</button>
+                </div>
+
+                <div id="usersContainer" style="margin-top: 1.5rem;">
+                    <p>📋 טעינת רשימת משתמשים...</p>
+                </div>
+            </div>
+        `;
+
+        this.loadUsers();
+    }
+
+    async loadUsers() {
+        try {
+            const response = await fetch('/api/users', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('שגיאה בטעינת משתמשים');
+            }
+
+            const users = await response.json();
+            const container = document.getElementById('usersContainer');
+
+            if (!users.length) {
+                container.innerHTML = '<p>אין משתמשים בעדיין</p>';
+                return;
+            }
+
+            const table = `
+                <table class="users-table">
+                    <thead>
+                        <tr>
+                            <th>שם משתמש</th>
+                            <th>דוא"ל</th>
+                            <th>תפקיד</th>
+                            <th>סטטוס</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${users.map(u => `
+                            <tr ondblclick="dashboard.showUserDetails('${u.userId}')" style="cursor: pointer;">
+                                <td>${u.username}</td>
+                                <td>${u.email}</td>
+                                <td>${this.getUserTypeLabel(u.userType)}</td>
+                                <td>${u.status === 'active' ? '✅ פעיל' : '⏸️ לא פעיל'}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+
+            container.innerHTML = table;
+        } catch (error) {
+            console.error('Load users failed:', error);
+            document.getElementById('usersContainer').innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+        }
+    }
+
+    showUserManagement() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>⚙️ ניהול משתמשים לפי דרגות</h2>
+                <div style="margin-bottom: 1.5rem;">
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('main_admin')" style="margin-left: 0.5rem;">🔴 מנהלים ראשיים</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('admin')">🟠 מנהלים</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('matchmaker')">🟡 שדכנים</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('candidate')">🟢 מועמדים</button>
+                </div>
+                <div id="roleFilterResults"></div>
+            </div>
+        `;
+    }
+
+    async filterUsersByRole(role) {
+        const resultsContainer = document.getElementById('roleFilterResults');
+        resultsContainer.innerHTML = '<p>📋 טוען...</p>';
+
+        try {
+            const response = await fetch('/api/users', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) throw new Error('שגיאה');
+
+            const allUsers = await response.json();
+            const filtered = allUsers.filter(u => u.userType === role);
+
+            if (!filtered.length) {
+                resultsContainer.innerHTML = `<p>אין משתמשים עם דרגה: ${this.getUserTypeLabel(role)}</p>`;
+                return;
+            }
+
+            let html = `
+                <h3>${this.getUserTypeLabel(role)} (${filtered.length})</h3>
+                <table class="users-table" style="width: 100%; margin-top: 1rem;">
+                    <thead>
+                        <tr>
+                            <th>שם משתמש</th>
+                            <th>דוא"ל</th>
+                            <th>סטטוס</th>
+                            <th>פעולות</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            filtered.forEach(u => {
+                html += `
+                    <tr ondblclick="dashboard.showUserDetails('${u.userId}')" style="cursor: pointer;">
+                        <td>${u.username}</td>
+                        <td>${u.email}</td>
+                        <td>${u.status === 'active' ? '✅' : '⏸️'}</td>
+                        <td><button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem;" onclick="dashboard.showUserDetails('${u.userId}')">עריכה</button></td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                    </tbody>
+                </table>
+            `;
+
+            resultsContainer.innerHTML = html;
+        } catch (error) {
+            resultsContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showUserDetails(userId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+
+        try {
+            const response = await fetch(`/api/users/${userId}`, {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) throw new Error('משתמש לא נמצא');
+
+            const user = await response.json();
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>👤 פרטי משתמש</h2>
+                    <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
+                        <p><strong>שם משתמש:</strong> ${user.username}</p>
+                        <p><strong>דוא"ל:</strong> ${user.email}</p>
+                        <p><strong>תפקיד:</strong> ${this.getUserTypeLabel(user.userType)}</p>
+                        <p><strong>סטטוס:</strong> ${user.status === 'active' ? '✅ פעיל' : '⏸️ לא פעיל'}</p>
+                        <p><strong>שם פרטי:</strong> ${user.profile?.firstName || '-'}</p>
+                        <p><strong>שם משפחה:</strong> ${user.profile?.lastName || '-'}</p>
+                        <p><strong>טלפון:</strong> ${user.profile?.phone || '-'}</p>
+                    </div>
+                    <button class="btn-primary" onclick="dashboard.showEditUserForm('${userId}')" style="margin-left: 0.5rem;">✏️ עריכת פרטים</button>
+                    ${auth.hasPermission('edit_user_info') ? `<button class="btn-primary" onclick="dashboard.showPermissionsForm('${userId}')" style="margin-left: 0.5rem; background: #764ba2;">🔑 ניהול הרשאות</button>` : ''}
+                    <button class="btn-secondary" onclick="dashboard.showUsersView()">חזור</button>
+                </div>
+            `;
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showEditUserForm(userId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+
+        try {
+            const response = await fetch(`/api/users/${userId}`, {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) throw new Error('משתמש לא נמצא');
+
+            const user = await response.json();
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>✏️ עריכת פרטי משתמש</h2>
+                    <form id="editUserForm">
+                        <div class="form-group">
+                            <label>שם פרטי</label>
+                            <input type="text" id="editFirstName" value="${user.profile?.firstName || ''}" required>
+                        </div>
+                        <div class="form-group">
+                            <label>שם משפחה</label>
+                            <input type="text" id="editLastName" value="${user.profile?.lastName || ''}" required>
+                        </div>
+                        <div class="form-group">
+                            <label>טלפון</label>
+                            <input type="text" id="editPhone" value="${user.profile?.phone || ''}" placeholder="050-1234567" required>
+                        </div>
+                        <div class="form-group">
+                            <label>דוא"ל</label>
+                            <input type="email" id="editEmail" value="${user.email || ''}" required>
+                        </div>
+                        <button type="submit" class="btn-primary">💾 שמור שינויים</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showUserDetails('${userId}')">ביטול</button>
+                    </form>
+                    <div id="editUserMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('editUserForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+
+                try {
+                    const updateResponse = await fetch(`/api/users/${userId}/profile`, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${auth.getToken()}`
+                        },
+                        body: JSON.stringify({
+                            firstName: document.getElementById('editFirstName').value,
+                            lastName: document.getElementById('editLastName').value,
+                            phone: document.getElementById('editPhone').value,
+                            email: document.getElementById('editEmail').value
+                        })
+                    });
+
+                    if (!updateResponse.ok) throw new Error('שגיאה בעדכון');
+
+                    this.showMessage('פרטים עודכנו בהצלחה!', 'success', 'editUserMessage');
+                    setTimeout(() => this.showUserDetails(userId), 1500);
+                } catch (error) {
+                    this.showMessage(error.message, 'error', 'editUserMessage');
+                }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showPermissionsForm(userId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+
+        const ALL_PERMISSIONS = [
+            { key: 'create_user',               label: 'יצירת משתמש' },
+            { key: 'change_password',            label: 'שינוי סיסמא' },
+            { key: 'edit_user_info',             label: 'עריכת פרטי משתמש' },
+            { key: 'approve_user_info',          label: 'אישור פרטי משתמש' },
+            { key: 'add_categories',             label: 'הוספת קטגוריות' },
+            { key: 'approve_categories',         label: 'אישור קטגוריות' },
+            { key: 'add_question',               label: 'הוספת שאלות' },
+            { key: 'approve_question',           label: 'אישור שאלות' },
+            { key: 'add_candidate',              label: 'הוספת מועמד' },
+            { key: 'approve_candidate_status',   label: 'אישור סטטוס מועמד' },
+            { key: 'change_candidate_status',    label: 'שינוי סטטוס מועמד' },
+            { key: 'add_recommendation',         label: 'הוספת המלצה' },
+            { key: 'approve_recommendation',     label: 'אישור המלצה' },
+            { key: 'add_note',                   label: 'הוספת הערה' },
+            { key: 'approve_note',               label: 'אישור הערה' },
+            { key: 'approve_note_to_candidate',  label: 'אישור הערה למועמד' },
+            { key: 'view_action_history',        label: 'צפייה בהיסטוריה' },
+            { key: 'view_other_users_notes',     label: 'צפייה בהערות משתמשים' },
+            { key: 'view_candidate_answers',     label: 'צפייה בתשובות מועמד' },
+            { key: 'request_private_match',      label: 'בקשת התאמה פרטית' },
+            { key: 'request_group_match',        label: 'בקשת התאמה קבוצתית' },
+            { key: 'send_offers',                label: 'שליחת הצעות' },
+            { key: 'search_relatives',           label: 'חיפוש קרובי משפחה' },
+            { key: 'mark_forbidden_marriage',    label: 'סימון כפסול חיתון' },
+            { key: 'unmark_forbidden_marriage',  label: 'ביטול סימון כפסול חיתון' },
+        ];
+
+        try {
+            const response = await fetch(`/api/users/${userId}`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!response.ok) throw new Error('משתמש לא נמצא');
+            const user = await response.json();
+            const userPerms = user.permissions || [];
+
+            const checkboxes = ALL_PERMISSIONS.map(p => `
+                <label style="display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0; cursor: pointer;">
+                    <input type="checkbox" name="perm" value="${p.key}" ${userPerms.includes(p.key) ? 'checked' : ''}
+                        style="width: 18px; height: 18px; cursor: pointer;">
+                    <span>${p.label}</span>
+                    <small style="color: #888; font-size: 0.8rem;">(${p.key})</small>
+                </label>
+            `).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>🔑 ניהול הרשאות — ${user.username}</h2>
+                    <p style="color: #555; margin-bottom: 1rem;">תפקיד: <strong>${this.getUserTypeLabel(user.userType)}</strong></p>
+                    <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
+                        <button type="button" class="btn-secondary" onclick="dashboard.toggleAllPermissions(true)" style="font-size:0.85rem; padding:0.4rem 0.8rem;">✅ בחר הכל</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.toggleAllPermissions(false)" style="font-size:0.85rem; padding:0.4rem 0.8rem;">❌ נקה הכל</button>
+                    </div>
+                    <form id="permissionsForm">
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 2rem; background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
+                            ${checkboxes}
+                        </div>
+                        <button type="submit" class="btn-primary">💾 שמור הרשאות</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showUserDetails('${userId}')">ביטול</button>
+                    </form>
+                    <div id="permissionsMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('permissionsForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const checked = [...document.querySelectorAll('input[name="perm"]:checked')].map(cb => cb.value);
+                try {
+                    const saveResponse = await fetch(`/api/users/${userId}/permissions`, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${auth.getToken()}`
+                        },
+                        body: JSON.stringify({ permissions: checked })
+                    });
+                    if (!saveResponse.ok) {
+                        const err = await saveResponse.json();
+                        throw new Error(err.error || 'שגיאה בשמירה');
+                    }
+                    this.showMessage(`הרשאות עודכנו בהצלחה! (${checked.length} הרשאות)`, 'success', 'permissionsMessage');
+                    setTimeout(() => this.showUserDetails(userId), 1500);
+                } catch (error) {
+                    this.showMessage(error.message, 'error', 'permissionsMessage');
+                }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    toggleAllPermissions(checked) {
+        document.querySelectorAll('input[name="perm"]').forEach(cb => cb.checked = checked);
+    }
+
+    showCreateUserForm() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>➕ יצירת משתמש חדש</h2>
+                <form id="createUserForm">
+                    <div class="form-group">
+                        <label>שם משתמש</label>
+                        <input type="text" id="newUsername" placeholder="שם משתמש ייחודי" required>
+                    </div>
+                    <div class="form-group">
+                        <label>סיסמא</label>
+                        <input type="password" id="newUserPassword" placeholder="סיסמא (לפחות 6 תווים)" required>
+                    </div>
+                    <div class="form-group">
+                        <label>דוא"ל</label>
+                        <input type="email" id="newUserEmail" placeholder="דוא"ל" required>
+                    </div>
+                    <div class="form-group">
+                        <label>תפקיד</label>
+                        <select id="newUserType" required>
+                            <option value="">בחר תפקיד</option>
+                            <option value="admin">מנהל</option>
+                            <option value="matchmaker">שדכן</option>
+                            <option value="candidate">מועמד</option>
+                            <option value="recommender">ממליץ</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn-primary">✅ יצור משתמש</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showUsersView()">ביטול</button>
+                </form>
+                <div id="createUserMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('createUserForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const username = document.getElementById('newUsername').value.trim();
+            const password = document.getElementById('newUserPassword').value;
+            const email = document.getElementById('newUserEmail').value;
+            const userType = document.getElementById('newUserType').value;
+
+            if (password.length < 6) {
+                this.showMessage('סיסמא חייבת להיות לפחות 6 תווים', 'error', 'createUserMessage');
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/users', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${auth.getToken()}`
+                    },
+                    body: JSON.stringify({
+                        username,
+                        password,
+                        email,
+                        userType
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'שגיאה ביצירת משתמש');
+                }
+
+                this.showMessage('משתמש נוצר בהצלחה!', 'success', 'createUserMessage');
+                setTimeout(() => this.showUsersView(), 1500);
+            } catch (error) {
+                this.showMessage(error.message, 'error', 'createUserMessage');
+            }
+        });
+    }
+
+    showCategoriesView() {
+        if (!auth.hasPermission('add_categories')) {
+            document.getElementById('contentContainer').innerHTML = `<p>${this.t('no_permission')}</p>`;
+            return;
+        }
+
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('cat_manage')}</h2>
+                <button class="btn-primary" onclick="dashboard.showCreateCategoryForm()">${this.t('cat_add_new')}</button>
+
+                <div id="categoriesContainer" style="margin-top: 1.5rem;">
+                    <p>${this.t('cat_loading')}</p>
+                </div>
+            </div>
+        `;
+
+        this.loadCategories();
+    }
+
+    async loadCategories() {
+        try {
+            const response = await fetch('/api/categories', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('שגיאה בטעינת קטגוריות');
+            }
+
+            const categories = await response.json();
+            const container = document.getElementById('categoriesContainer');
+
+            if (!categories.length) {
+                container.innerHTML = `<p>${this.t('cat_none')}</p>`;
+                return;
+            }
+
+            const topLevel = categories.filter(c => !c.parentId);
+            const subsOf = (id) => categories.filter(c => c.parentId === id);
+
+            const renderRow = (c, isSub) => `
+                <tr style="${isSub ? 'background:#fafbff;' : ''}">
+                    <td style="${isSub ? 'padding-right:2.5rem;' : 'font-weight:600;'}">${isSub ? '↳ ' : '📁 '}${c.name}</td>
+                    <td>${c.description || '-'}</td>
+                    <td style="white-space:nowrap;">
+                        <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; margin-left:0.3rem;"
+                            onclick="dashboard.showEditCategoryForm('${c.categoryId}')">${this.t('btn_edit')}</button>
+                        ${!isSub ? `<button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; margin-left:0.3rem;"
+                            onclick="dashboard.showCreateSubCategoryForm('${c.categoryId}')">${this.t('subcategory')}</button>` : ''}
+                        <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; background:#ef4444; color:#fff;"
+                            onclick="dashboard.deleteCategory('${c.categoryId}')">🗑️</button>
+                    </td>
+                </tr>
+            `;
+
+            let rows = '';
+            topLevel.forEach(c => {
+                rows += renderRow(c, false);
+                subsOf(c.categoryId).forEach(sub => rows += renderRow(sub, true));
+            });
+
+            container.innerHTML = `
+                <table class="users-table">
+                    <thead>
+                        <tr>
+                            <th>${this.t('cat_name')}</th>
+                            <th>${this.t('description')}</th>
+                            <th>${this.t('actions')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            `;
+        } catch (error) {
+            console.error('Load categories failed:', error);
+            document.getElementById('categoriesContainer').innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+        }
+    }
+
+    async showEditCategoryForm(categoryId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        try {
+            const categories = await (await fetch('/api/categories', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            })).json();
+            const cat = categories.find(c => c.categoryId === categoryId);
+            if (!cat) throw new Error('קטגוריה לא נמצאה');
+            const parent = cat.parentId ? categories.find(c => c.categoryId === cat.parentId) : null;
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>${cat.parentId ? this.t('subcat_edit_title') : this.t('cat_edit_title')}</h2>
+                    ${parent ? `<p style="color:#666; margin-bottom:1rem;">${this.t('under')}: <strong>${parent.name}</strong></p>` : ''}
+                    <form id="editCategoryForm">
+                        <div class="form-group">
+                            <label>${this.t('cat_name')}</label>
+                            <input type="text" id="editCatName" value="${cat.name}" required>
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('description')}</label>
+                            <textarea id="editCatDesc" rows="3">${cat.description || ''}</textarea>
+                        </div>
+                        <button type="submit" class="btn-primary">${this.t('save_changes')}</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showCategoriesView()">${this.t('btn_cancel')}</button>
+                    </form>
+                    <div id="editCatMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('editCategoryForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                try {
+                    const res = await fetch(`/api/categories/${categoryId}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                        body: JSON.stringify({
+                            name: document.getElementById('editCatName').value,
+                            description: document.getElementById('editCatDesc').value
+                        })
+                    });
+                    if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
+                    this.showMessage(this.t('cat_updated'), 'success', 'editCatMessage');
+                    setTimeout(() => this.showCategoriesView(), 1200);
+                } catch (error) {
+                    this.showMessage(error.message, 'error', 'editCatMessage');
+                }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color:red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showCreateSubCategoryForm(parentId) {
+        const contentContainer = document.getElementById('contentContainer');
+        const categories = await (await fetch('/api/categories', {
+            headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+        })).json();
+        const parent = categories.find(c => c.categoryId === parentId);
+
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('subcat_add_title')}</h2>
+                <p style="color:#666; margin-bottom:1rem;">${this.t('under_category')}: <strong>${parent ? parent.name : ''}</strong></p>
+                <form id="subCategoryForm">
+                    <div class="form-group">
+                        <label>${this.t('subcat_name')}</label>
+                        <input type="text" id="subCatName" placeholder="${this.t('subcat_name_ph')}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('description')}</label>
+                        <textarea id="subCatDesc" rows="3"></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary">${this.t('subcat_add_btn')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showCategoriesView()">${this.t('btn_cancel')}</button>
+                </form>
+                <div id="subCatMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('subCategoryForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const res = await fetch('/api/categories', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({
+                        name: document.getElementById('subCatName').value,
+                        description: document.getElementById('subCatDesc').value,
+                        parentId: parentId
+                    })
+                });
+                if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
+                this.showMessage(this.t('subcat_created'), 'success', 'subCatMessage');
+                setTimeout(() => this.showCategoriesView(), 1200);
+            } catch (error) {
+                this.showMessage(error.message, 'error', 'subCatMessage');
+            }
+        });
+    }
+
+    async deleteCategory(categoryId) {
+        if (!confirm(this.t('cat_delete_confirm'))) return;
+        try {
+            const res = await fetch(`/api/categories/${categoryId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showCategoriesView();
+        } catch (error) {
+            alert('❌ ' + error.message);
+        }
+    }
+
+    showCreateCategoryForm() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('cat_add_title')}</h2>
+                <form id="createCategoryForm">
+                    <div class="form-group">
+                        <label>${this.t('cat_name')}</label>
+                        <input type="text" id="categoryName" placeholder="${this.t('cat_name_ph')}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('description')}</label>
+                        <textarea id="categoryDescription" rows="3"></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary">${this.t('cat_add_btn')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showCategoriesView()">${this.t('btn_cancel')}</button>
+                </form>
+                <div id="categoryMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('createCategoryForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            try {
+                const response = await fetch('/api/categories', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${auth.getToken()}`
+                    },
+                    body: JSON.stringify({
+                        name: document.getElementById('categoryName').value,
+                        description: document.getElementById('categoryDescription').value
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'שגיאה ביצירת קטגוריה');
+                }
+
+                this.showMessage(this.t('cat_created'), 'success', 'categoryMessage');
+                setTimeout(() => this.showCategoriesView(), 1500);
+            } catch (error) {
+                this.showMessage(error.message, 'error', 'categoryMessage');
+            }
+        });
+    }
+
+    showQuestionsView() {
+        if (!auth.hasPermission('add_question')) {
+            document.getElementById('contentContainer').innerHTML = `<p>${this.t('no_permission')}</p>`;
+            return;
+        }
+
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('q_manage')}</h2>
+                <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
+                    <button class="btn-primary" onclick="dashboard.showCreateQuestionForm()">${this.t('q_add_new')}</button>
+                    <label style="margin-right:auto;">${this.t('filter_by_language')}:
+                        <select id="questionLangFilter" onchange="dashboard.loadQuestions(this.value)" style="padding:0.4rem; margin-right:0.4rem;">
+                            <option value="">${this.t('all_languages')}</option>
+                            <option value="he">עברית</option>
+                            <option value="en">English</option>
+                            <option value="yi">אידיש</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div id="questionsContainer" style="margin-top: 1.5rem;">
+                    <p>${this.t('q_loading')}</p>
+                </div>
+            </div>
+        `;
+
+        this.loadQuestions();
+    }
+
+    getLanguageLabel(lang) {
+        const keyMap = { he: 'll_he', en: 'll_en', yi: 'll_yi' };
+        return keyMap[lang || 'he'] ? this.t(keyMap[lang || 'he']) : lang;
+    }
+
+    async loadQuestions(langFilter) {
+        try {
+            const qs = langFilter ? `?language=${langFilter}` : '';
+            const response = await fetch('/api/questions' + qs, {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('שגיאה בטעינת שאלות');
+            }
+
+            const questions = await response.json();
+            const categories = await (await fetch('/api/categories', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            })).json();
+            const catName = (id) => {
+                const c = categories.find(x => x.categoryId === id);
+                return c ? c.name : '-';
+            };
+            const container = document.getElementById('questionsContainer');
+
+            if (!questions.length) {
+                container.innerHTML = `<p>${this.t('q_none')}</p>`;
+                return;
+            }
+
+            container.innerHTML = `
+                <table class="users-table">
+                    <thead>
+                        <tr>
+                            <th>${this.t('q_text')}</th>
+                            <th>${this.t('language')}</th>
+                            <th>${this.t('category')}</th>
+                            <th>${this.t('type')}</th>
+                            <th>${this.t('required_col')}</th>
+                            <th>${this.t('actions')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${questions.map(q => `
+                            <tr>
+                                <td>${(q.text || '').substring(0, 45)}${(q.text || '').length > 45 ? '…' : ''}</td>
+                                <td>${this.getLanguageLabel(q.language)}</td>
+                                <td>${catName(q.categoryId)}</td>
+                                <td>${this.getQuestionTypeLabel(q.type)}</td>
+                                <td>${q.required ? '✅' : '❌'}</td>
+                                <td style="white-space:nowrap;">
+                                    <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; margin-left:0.3rem;"
+                                        onclick="dashboard.showEditQuestionForm('${q.questionId}')">${this.t('btn_edit')}</button>
+                                    <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; background:#ef4444; color:#fff;"
+                                        onclick="dashboard.deleteQuestion('${q.questionId}')">🗑️</button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        } catch (error) {
+            console.error('Load questions failed:', error);
+            document.getElementById('questionsContainer').innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+        }
+    }
+
+    getQuestionTypeLabel(type) {
+        const keyMap = {
+            'text': 'qt_text', 'yes-no': 'qt_yesno', 'multiple': 'qt_multiple',
+            'number': 'qt_number', 'phone': 'qt_phone', 'date': 'qt_date', 'rating': 'qt_rating'
+        };
+        return keyMap[type] ? this.t(keyMap[type]) : type;
+    }
+
+    async deleteQuestion(questionId) {
+        if (!confirm(this.t('q_delete_confirm'))) return;
+        try {
+            const res = await fetch(`/api/questions/${questionId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showQuestionsView();
+        } catch (error) {
+            alert('❌ ' + error.message);
+        }
+    }
+
+    showCreateQuestionForm() {
+        this.showQuestionForm(null);
+    }
+
+    async showEditQuestionForm(questionId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        try {
+            const questions = await (await fetch('/api/questions', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            })).json();
+            const q = questions.find(x => x.questionId === questionId);
+            if (!q) throw new Error('שאלה לא נמצאה');
+            this.showQuestionForm(q);
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color:red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showQuestionForm(question) {
+        const contentContainer = document.getElementById('contentContainer');
+        const isEdit = !!question;
+        const categories = await (await fetch('/api/categories', {
+            headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+        })).json();
+
+        const types = [
+            { v: 'text',     l: this.t('qtopt_text') },
+            { v: 'yes-no',   l: this.t('qtopt_yesno') },
+            { v: 'multiple', l: this.t('qtopt_multiple') },
+            { v: 'number',   l: this.t('qtopt_number') },
+            { v: 'phone',    l: this.t('qtopt_phone') },
+            { v: 'date',     l: this.t('qtopt_date') },
+            { v: 'rating',   l: this.t('qtopt_rating') },
+        ];
+        const curType = question ? question.type : 'text';
+        const curLang = question ? (question.language || 'he') : (typeof i18n !== 'undefined' ? i18n.lang : 'he');
+        const langs = [{ v: 'he', l: 'עברית' }, { v: 'en', l: 'English' }, { v: 'yi', l: 'אידיש' }];
+        // option list with parentId hierarchy display
+        const catOption = (c) => `<option value="${c.categoryId}" ${question && question.categoryId === c.categoryId ? 'selected' : ''}>${c.parentId ? '↳ ' : ''}${c.name}</option>`;
+        const topCats = categories.filter(c => !c.parentId);
+        let catOptionsHtml = `<option value="">${this.t('select_category')}</option>`;
+        topCats.forEach(c => {
+            catOptionsHtml += catOption(c);
+            categories.filter(s => s.parentId === c.categoryId).forEach(s => catOptionsHtml += catOption(s));
+        });
+
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${isEdit ? this.t('q_edit_title') : this.t('q_add_title')}</h2>
+                <form id="questionForm">
+                    <div class="form-group">
+                        <label>${this.t('q_text')}</label>
+                        <textarea id="questionText" rows="3" required>${question ? (question.text || '') : ''}</textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('question_language')}</label>
+                        <select id="questionLanguage" required>
+                            ${langs.map(l => `<option value="${l.v}" ${curLang === l.v ? 'selected' : ''}>${l.l}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('category')}</label>
+                        <select id="questionCategory" required>${catOptionsHtml}</select>
+                    </div>
+                    <div class="form-group">
+                        <label>${this.t('answer_type')}</label>
+                        <select id="questionType" required onchange="dashboard.onQuestionTypeChange()">
+                            ${types.map(t => `<option value="${t.v}" ${curType === t.v ? 'selected' : ''}>${t.l}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div id="questionExtras"></div>
+                    <div class="form-group">
+                        <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+                            <input type="checkbox" id="questionRequired" ${!question || question.required ? 'checked' : ''} style="width:18px; height:18px;">
+                            ${this.t('required_question')}
+                        </label>
+                    </div>
+                    <button type="submit" class="btn-primary">${isEdit ? this.t('save_changes') : this.t('q_add_btn')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showQuestionsView()">${this.t('btn_cancel')}</button>
+                </form>
+                <div id="questionMessage"></div>
+            </div>
+        `;
+
+        // Stash existing options/config for re-rendering on type change
+        this._questionDraft = {
+            options: (question && question.options) ? question.options.slice() : [],
+            dateCalendar: (question && question.dateCalendar) ? question.dateCalendar : 'both'
+        };
+        this.onQuestionTypeChange();
+
+        document.getElementById('questionForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const type = document.getElementById('questionType').value;
+            let options = [];
+            if (type === 'multiple') {
+                options = [...document.querySelectorAll('.option-input')].map(i => i.value.trim()).filter(Boolean);
+                if (options.length < 2) {
+                    this.showMessage(this.t('multiple_min'), 'error', 'questionMessage');
+                    return;
+                }
+            } else if (type === 'yes-no') {
+                options = ['כן', 'לא'];
+            }
+            const body = {
+                text: document.getElementById('questionText').value,
+                categoryId: document.getElementById('questionCategory').value,
+                type: type,
+                options: options,
+                language: document.getElementById('questionLanguage').value,
+                required: document.getElementById('questionRequired').checked
+            };
+            if (type === 'date') {
+                const dc = document.getElementById('dateCalendarPref');
+                body.dateCalendar = dc ? dc.value : 'both';
+            }
+            try {
+                const url = isEdit ? `/api/questions/${question.questionId}` : '/api/questions';
+                const method = isEdit ? 'PUT' : 'POST';
+                const response = await fetch(url, {
+                    method,
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify(body)
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'שגיאה');
+                this.showMessage(isEdit ? this.t('q_updated') : this.t('q_created'), 'success', 'questionMessage');
+                setTimeout(() => this.showQuestionsView(), 1300);
+            } catch (error) {
+                this.showMessage(error.message, 'error', 'questionMessage');
+            }
+        });
+    }
+
+    onQuestionTypeChange() {
+        const type = document.getElementById('questionType').value;
+        const extras = document.getElementById('questionExtras');
+        const draft = this._questionDraft || { options: [], dateCalendar: 'both' };
+
+        if (type === 'multiple') {
+            const opts = draft.options.length ? draft.options : ['', ''];
+            extras.innerHTML = `
+                <div class="form-group" style="background:#f9fafb; padding:1rem; border-radius:5px;">
+                    <label>${this.t('answer_options')}</label>
+                    <div id="optionsList">
+                        ${opts.map(o => this.optionRowHtml(o)).join('')}
+                    </div>
+                    <button type="button" class="btn-secondary" style="font-size:0.85rem; padding:0.4rem 0.8rem; margin-top:0.5rem;"
+                        onclick="dashboard.addOptionRow()">${this.t('add_option')}</button>
+                </div>
+            `;
+        } else if (type === 'yes-no') {
+            extras.innerHTML = `
+                <div class="form-group" style="background:#f0f4ff; padding:1rem; border-radius:5px; color:#555;">
+                    ${this.t('yesno_info')}
+                </div>
+            `;
+        } else if (type === 'date') {
+            extras.innerHTML = `
+                <div class="form-group" style="background:#f9fafb; padding:1rem; border-radius:5px;">
+                    <label>${this.t('date_cal_label')}</label>
+                    <select id="dateCalendarPref">
+                        <option value="both" ${draft.dateCalendar === 'both' ? 'selected' : ''}>${this.t('date_cal_both')}</option>
+                        <option value="hebrew" ${draft.dateCalendar === 'hebrew' ? 'selected' : ''}>${this.t('date_cal_hebrew')}</option>
+                        <option value="gregorian" ${draft.dateCalendar === 'gregorian' ? 'selected' : ''}>${this.t('date_cal_gregorian')}</option>
+                    </select>
+                    <p style="color:#666; font-size:0.85rem; margin-top:0.5rem;">${this.t('date_auto_note')}</p>
+                </div>
+            `;
+        } else if (type === 'phone') {
+            extras.innerHTML = `
+                <div class="form-group" style="background:#f0f4ff; padding:1rem; border-radius:5px; color:#555;">
+                    ${this.t('phone_info')}
+                </div>
+            `;
+        } else if (type === 'number') {
+            extras.innerHTML = `
+                <div class="form-group" style="background:#f0f4ff; padding:1rem; border-radius:5px; color:#555;">
+                    ${this.t('number_info')}
+                </div>
+            `;
+        } else {
+            extras.innerHTML = '';
+        }
+    }
+
+    optionRowHtml(value) {
+        return `
+            <div style="display:flex; gap:0.5rem; margin-bottom:0.5rem;">
+                <input type="text" class="option-input" value="${(value || '').replace(/"/g, '&quot;')}" placeholder="${this.t('option_ph')}" style="flex:1;">
+                <button type="button" class="btn-secondary" style="padding:0.4rem 0.8rem; background:#ef4444; color:#fff;"
+                    onclick="this.parentElement.remove()">✕</button>
+            </div>
+        `;
+    }
+
+    addOptionRow() {
+        const list = document.getElementById('optionsList');
+        list.insertAdjacentHTML('beforeend', this.optionRowHtml(''));
+    }
+
+    async showSettingsView() {
+        const contentContainer = document.getElementById('contentContainer');
+        const user = auth.getUser();
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('settings_title')}</h2>
+
+                <h3 style="margin-top:1rem;">${this.t('tools')}</h3>
+                <div style="background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
+                    <h4 style="margin-bottom:0.5rem;">${this.t('date_converter')}</h4>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                        <input type="date" id="convDateInput" style="padding:0.5rem;">
+                        <select id="convFrom" style="padding:0.5rem;">
+                            <option value="gregorian">${this.t('from_gregorian')}</option>
+                            <option value="hebrew">${this.t('from_hebrew')}</option>
+                        </select>
+                        <button class="btn-primary" style="padding:0.5rem 1rem;" onclick="dashboard.testConvertDate()">${this.t('convert')}</button>
+                    </div>
+                    <div id="convResult" style="margin-top:0.75rem; color:#333;"></div>
+                </div>
+
+                <div style="background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
+                    <h4 style="margin-bottom:0.5rem;">${this.t('id_checker')}</h4>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                        <input type="text" id="idCheckInput" placeholder="${this.t('id_number_ph')}" style="padding:0.5rem;">
+                        <button class="btn-primary" style="padding:0.5rem 1rem;" onclick="dashboard.testValidateId()">${this.t('check')}</button>
+                    </div>
+                    <div id="idCheckResult" style="margin-top:0.75rem;"></div>
+                </div>
+
+                ${user.userType === 'main_admin' ? `
+                <h3>🔑 ${this.t('permissions')}</h3>
+                <div style="background:#f0f4ff; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
+                    <button class="btn-primary" onclick="dashboard.showCandidateDefaultPermissions()" style="background:#764ba2;">${this.t('manage_candidate_default_perms')}</button>
+                </div>` : ''}
+
+                <h3>${this.t('system_info')}</h3>
+                <div id="systemInfo" style="background:#f9fafb; padding:1rem; border-radius:5px;">
+                    <p>📋 ${this.t('loading')}</p>
+                </div>
+            </div>
+        `;
+
+        try {
+            const health = await (await fetch('/api/health')).json();
+            const candidates = await (await fetch('/api/candidates', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json();
+            document.getElementById('systemInfo').innerHTML = `
+                <p><strong>${this.t('server_status')}:</strong> ${health.status === 'ok' ? '✅ ' + this.t('active') : '❌'}</p>
+                <p><strong>${this.t('logged_in_user')}:</strong> ${user.username} (${this.getUserTypeLabel(user.userType)})</p>
+                <p><strong>${this.t('total_candidates')}:</strong> ${Array.isArray(candidates) ? candidates.length : 0}</p>
+            `;
+        } catch (e) {
+            document.getElementById('systemInfo').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`;
+        }
+    }
+
+    async testConvertDate() {
+        const date = document.getElementById('convDateInput').value;
+        const from = document.getElementById('convFrom').value;
+        const result = document.getElementById('convResult');
+        if (!date) { result.innerHTML = this.t('select_date'); return; }
+        try {
+            const r = await fetch('/api/convert-date', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ date, from })
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            result.innerHTML = `🗓️ לועזי: <strong>${d.gregorian.display}</strong> &nbsp;|&nbsp; עברי: <strong>${d.hebrew.display}</strong>`;
+        } catch (e) {
+            result.innerHTML = `<span style="color:red;">❌ ${e.message}</span>`;
+        }
+    }
+
+    async testValidateId() {
+        const idNumber = document.getElementById('idCheckInput').value;
+        const result = document.getElementById('idCheckResult');
+        if (!idNumber) { result.innerHTML = this.t('enter_value'); return; }
+        try {
+            const r = await fetch('/api/validate-id', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ idNumber, idType: 'israeli' })
+            });
+            const d = await r.json();
+            result.innerHTML = d.valid
+                ? `<span style="color:#10b981;">✅ ${d.message} (${d.normalized})</span>`
+                : `<span style="color:#ef4444;">❌ ${d.message}</span>`;
+        } catch (e) {
+            result.innerHTML = `<span style="color:red;">❌ ${e.message}</span>`;
+        }
+    }
+
+    getCandidatePermissionsCatalog() {
+        return [
+            { key: 'fill_questionnaire',   label: 'מילוי שאלון' },
+            { key: 'edit_questionnaire',   label: 'עריכת שאלון לאחר שליחה' },
+            { key: 'edit_own_profile',     label: 'עריכת פרטים אישיים' },
+            { key: 'view_offers',          label: 'צפייה בהצעות' },
+            { key: 'respond_to_offers',    label: 'מענה להצעות (אישור/דחייה)' },
+            { key: 'view_own_matches',     label: 'צפייה בהתאמות שלי' },
+            { key: 'view_recommendations', label: 'צפייה בהמלצות' },
+        ];
+    }
+
+    showCandidatesView() {
+        const contentContainer = document.getElementById('contentContainer');
+        const canAdd = auth.hasPermission('add_candidate');
+        const isMainAdmin = auth.getUser().userType === 'main_admin';
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('cand_manage')}</h2>
+                <div style="margin-bottom: 1.5rem;">
+                    ${canAdd ? `<button class="btn-primary" onclick="dashboard.showAddCandidateForm()" style="margin-left: 0.5rem; background: #10b981;">${this.t('cand_add')}</button>` : ''}
+                    <button class="btn-primary" onclick="dashboard.showAllCandidates()" style="margin-left: 0.5rem;">${this.t('cand_all')}</button>
+                    <button class="btn-primary" onclick="dashboard.showCandidatesByStatus()" style="margin-left: 0.5rem;">${this.t('cand_by_status')}</button>
+                    ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showCandidateDefaultPermissions()" style="background: #764ba2;">${this.t('cand_default_perms')}</button>` : ''}
+                </div>
+                <div id="candidatesContainer">
+                    <p>${this.t('cand_select_option')}</p>
+                </div>
+            </div>
+        `;
+    }
+
+    showAddCandidateForm() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>${this.t('cand_add')}</h2>
+                <form id="addCandidateForm">
+                    <h3 style="margin-bottom:0.5rem; color:#667eea;">${this.t('personal_details')}</h3>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem;">
+                        <div class="form-group">
+                            <label>${this.t('first_name')} *</label>
+                            <input type="text" id="candFirstName" required>
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('last_name')} *</label>
+                            <input type="text" id="candLastName" required>
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('id_type_label')}</label>
+                            <select id="candIdType">
+                                <option value="israeli">${this.t('id_type_israeli')}</option>
+                                <option value="foreign">${this.t('id_type_foreign')}</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('id_number')}</label>
+                            <input type="text" id="candIdNumber" placeholder="9 ספרות" inputmode="numeric">
+                            <small id="idLiveCheck" style="font-size:0.8rem;"></small>
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('phone')}</label>
+                            <input type="text" id="candPhone" placeholder="03-1234567">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('cellphone')}</label>
+                            <input type="text" id="candCellPhone" placeholder="050-1234567">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('email')}</label>
+                            <input type="email" id="candEmail" placeholder="name@example.com">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('birth_date')}</label>
+                            <input type="date" id="candBirthDate">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('father_name')}</label>
+                            <input type="text" id="candFatherName">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('mother_name')}</label>
+                            <input type="text" id="candMotherName">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('mother_maiden')}</label>
+                            <input type="text" id="candMotherMaidenName">
+                        </div>
+                    </div>
+
+                    <h3 style="margin:1rem 0 0.5rem; color:#667eea;">${this.t('address_section')}</h3>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem;">
+                        <div class="form-group">
+                            <label>${this.t('address')}</label>
+                            <input type="text" id="candAddress">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('city')}</label>
+                            <input type="text" id="candCity">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('country')}</label>
+                            <input type="text" id="candCountry" value="ישראל">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('zip_code')}</label>
+                            <input type="text" id="candZipCode">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('floor')}</label>
+                            <input type="text" id="candFloor">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('entrance')}</label>
+                            <input type="text" id="candEntrance">
+                        </div>
+                        <div class="form-group">
+                            <label>${this.t('apartment')}</label>
+                            <input type="text" id="candApartment">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>${this.t('notes')}</label>
+                        <textarea id="candNotes" rows="3"></textarea>
+                    </div>
+
+                    <button type="submit" class="btn-primary">${this.t('create_candidate')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">${this.t('btn_cancel')}</button>
+                </form>
+                <div id="addCandidateMessage"></div>
+            </div>
+        `;
+
+        // Live Israeli ID validation feedback
+        const idInput = document.getElementById('candIdNumber');
+        const idType = document.getElementById('candIdType');
+        const liveCheck = document.getElementById('idLiveCheck');
+        const runIdCheck = async () => {
+            const val = idInput.value.trim();
+            if (!val) { liveCheck.innerHTML = ''; return; }
+            if (idType.value !== 'israeli') { liveCheck.innerHTML = `<span style="color:#666;">${dashboard.t('id_foreign_note')}</span>`; return; }
+            try {
+                const r = await fetch('/api/validate-id', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({ idNumber: val, idType: 'israeli' })
+                });
+                const d = await r.json();
+                liveCheck.innerHTML = d.valid
+                    ? `<span style="color:#10b981;">${dashboard.t('id_valid')}</span>`
+                    : `<span style="color:#ef4444;">${dashboard.t('id_invalid')}</span>`;
+            } catch (e) { liveCheck.innerHTML = ''; }
+        };
+        idInput.addEventListener('blur', runIdCheck);
+        idType.addEventListener('change', runIdCheck);
+
+        document.getElementById('addCandidateForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const response = await fetch('/api/candidates', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${auth.getToken()}`
+                    },
+                    body: JSON.stringify({
+                        firstName: document.getElementById('candFirstName').value,
+                        lastName: document.getElementById('candLastName').value,
+                        idNumber: document.getElementById('candIdNumber').value,
+                        idType: document.getElementById('candIdType').value,
+                        phone: document.getElementById('candPhone').value,
+                        cellPhone: document.getElementById('candCellPhone').value,
+                        email: document.getElementById('candEmail').value,
+                        birthDate: document.getElementById('candBirthDate').value,
+                        fatherName: document.getElementById('candFatherName').value,
+                        motherName: document.getElementById('candMotherName').value,
+                        motherMaidenName: document.getElementById('candMotherMaidenName').value,
+                        address: document.getElementById('candAddress').value,
+                        city: document.getElementById('candCity').value,
+                        country: document.getElementById('candCountry').value,
+                        zipCode: document.getElementById('candZipCode').value,
+                        floor: document.getElementById('candFloor').value,
+                        entrance: document.getElementById('candEntrance').value,
+                        apartment: document.getElementById('candApartment').value,
+                        notes: document.getElementById('candNotes').value
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'שגיאה ביצירת מועמד');
+                this.showMessage(this.t('cand_created'), 'success', 'addCandidateMessage');
+                setTimeout(() => this.showCandidatesView(), 1500);
+            } catch (error) {
+                this.showMessage(error.message, 'error', 'addCandidateMessage');
+            }
+        });
+    }
+
+    async showCandidateDefaultPermissions() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const catalog = this.getCandidatePermissionsCatalog();
+
+        try {
+            const response = await fetch('/api/candidate-permissions/default', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!response.ok) throw new Error('שגיאה בטעינת הרשאות');
+            const { default: defaultPerms } = await response.json();
+
+            const checkboxes = catalog.map(p => `
+                <label style="display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0; cursor: pointer;">
+                    <input type="checkbox" name="cperm" value="${p.key}" ${defaultPerms.includes(p.key) ? 'checked' : ''}
+                        style="width: 18px; height: 18px; cursor: pointer;">
+                    <span>${p.label}</span>
+                </label>
+            `).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>🔑 הרשאות ברירת מחדל למועמדים</h2>
+                    <p style="color: #555; margin-bottom: 1rem; background: #f0f4ff; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #667eea;">
+                        הרשאות אלו חלות אוטומטית על <strong>כל המועמדים</strong>. שינוי כאן מתעדכן מיד אצל כולם — ללא צורך לעדכן כל מועמד בנפרד.
+                        כדי לתת הרשאות שונות למועמד מסוים, יש להיכנס לפרופיל המועמד ולעדכן ידנית.
+                    </p>
+                    <form id="defaultPermsForm">
+                        <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
+                            ${checkboxes}
+                        </div>
+                        <button type="submit" class="btn-primary">💾 שמור ברירת מחדל</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">ביטול</button>
+                    </form>
+                    <div id="defaultPermsMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('defaultPermsForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const checked = [...document.querySelectorAll('input[name="cperm"]:checked')].map(cb => cb.value);
+                try {
+                    const saveResponse = await fetch('/api/candidate-permissions/default', {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${auth.getToken()}`
+                        },
+                        body: JSON.stringify({ permissions: checked })
+                    });
+                    if (!saveResponse.ok) {
+                        const err = await saveResponse.json();
+                        throw new Error(err.error || 'שגיאה בשמירה');
+                    }
+                    this.showMessage(`ברירת המחדל עודכנה! (${checked.length} הרשאות לכל המועמדים)`, 'success', 'defaultPermsMessage');
+                } catch (error) {
+                    this.showMessage(error.message, 'error', 'defaultPermsMessage');
+                }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showCandidateProfile(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const isMainAdmin = auth.getUser().userType === 'main_admin';
+        const canEdit = auth.hasPermission('add_candidate');
+
+        try {
+            const response = await fetch(`/api/candidates/${candidateId}`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!response.ok) throw new Error('מועמד לא נמצא');
+            const c = await response.json();
+            const d = c.personalDetails || {};
+            const catalog = this.getCandidatePermissionsCatalog();
+            const effLabels = (c.effectivePermissions || []).map(k => {
+                const item = catalog.find(p => p.key === k);
+                return item ? item.label : k;
+            });
+
+            const idTypeLabel = d.idType === 'foreign' ? this.t('id_type_foreign') : this.t('id_number');
+            const fullAddress = [d.address, d.city, d.country].filter(Boolean).join(', ') || '-';
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>${this.t('cand_profile')}</h2>
+                    <h3 style="color:#667eea; margin-bottom:0.5rem;">${this.t('personal_details')}</h3>
+                    <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 1.5rem;">
+                        <p><strong>${this.t('first_name')}:</strong> ${d.firstName || '-'}</p>
+                        <p><strong>${this.t('last_name')}:</strong> ${d.lastName || '-'}</p>
+                        <p><strong>${idTypeLabel}:</strong> ${d.idNumber || '-'}</p>
+                        <p><strong>${this.t('phone')}:</strong> ${d.phone || '-'}</p>
+                        <p><strong>${this.t('cellphone')}:</strong> ${d.cellPhone || '-'}</p>
+                        <p><strong>${this.t('email')}:</strong> ${d.email || '-'}</p>
+                        <p><strong>${this.t('birth_date')}:</strong> ${d.birthDate || '-'}<span id="hebBirthDate" style="color:#667eea;"></span></p>
+                        <p><strong>${this.t('father_name')}:</strong> ${d.fatherName || '-'}</p>
+                        <p><strong>${this.t('mother_name')}:</strong> ${d.motherName || '-'}</p>
+                        <p><strong>${this.t('mother_maiden')}:</strong> ${d.motherMaidenName || '-'}</p>
+                        <p><strong>${this.t('cand_status')}:</strong> ${this.getStatusLabel(c.status)}</p>
+                    </div>
+                    <h3 style="color:#667eea; margin-bottom:0.5rem;">${this.t('address_section')}</h3>
+                    <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 1.5rem;">
+                        <p><strong>${this.t('full_address')}:</strong> ${fullAddress}</p>
+                        <p><strong>${this.t('zip_code')}:</strong> ${d.zipCode || '-'}</p>
+                        <p><strong>${this.t('floor')}:</strong> ${d.floor || '-'}</p>
+                        <p><strong>${this.t('entrance')}:</strong> ${d.entrance || '-'}</p>
+                        <p><strong>${this.t('apartment')}:</strong> ${d.apartment || '-'}</p>
+                        <p style="grid-column:1/-1;"><strong>${this.t('notes')}:</strong> ${d.notes || '-'}</p>
+                    </div>
+                    <div style="background: #f0f4ff; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem; border-right: 4px solid #667eea;">
+                        <p><strong>${this.t('permissions')}:</strong> ${c.usesDefaultPermissions ? `<span style="color:#667eea;">${this.t('perms_default')}</span>` : `<span style="color:#764ba2;">${this.t('perms_custom')}</span>`}</p>
+                        <p style="margin-top: 0.4rem; color: #555;">${effLabels.length ? effLabels.join(' • ') : this.t('no_perms')}</p>
+                    </div>
+                    ${canEdit ? `<button class="btn-primary" onclick="dashboard.showEditCandidateForm('${candidateId}')" style="margin-left: 0.5rem;">${this.t('cand_edit')}</button>` : ''}
+                    <button class="btn-primary" onclick="dashboard.showRelativesManager('${candidateId}')" style="margin-left: 0.5rem; background: #0ea5e9;">${this.t('cand_relatives')}</button>
+                    ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showCandidatePermissionsOverride('${candidateId}')" style="margin-left: 0.5rem; background: #764ba2;">${this.t('cand_custom_perms')}</button>` : ''}
+                    <button class="btn-secondary" onclick="dashboard.showCandidatesView()">${this.t('btn_back')}</button>
+                </div>
+            `;
+
+            // Auto-show the Hebrew equivalent of the birth date
+            if (d.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(d.birthDate)) {
+                try {
+                    const conv = await (await fetch('/api/convert-date', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                        body: JSON.stringify({ date: d.birthDate, from: 'gregorian' })
+                    })).json();
+                    const span = document.getElementById('hebBirthDate');
+                    if (span && conv.hebrew) span.textContent = ` (${conv.hebrew.display})`;
+                } catch (e) { /* ignore conversion errors */ }
+            }
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showEditCandidateForm(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+
+        try {
+            const response = await fetch(`/api/candidates/${candidateId}`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!response.ok) throw new Error('מועמד לא נמצא');
+            const c = await response.json();
+            const d = c.personalDetails || {};
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>${this.t('edit_cand_title')}</h2>
+                    <form id="editCandidateForm">
+                        <h3 style="margin-bottom:0.5rem; color:#667eea;">${this.t('personal_details')}</h3>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem;">
+                            <div class="form-group">
+                                <label>${this.t('first_name')} *</label>
+                                <input type="text" id="ecFirstName" value="${d.firstName || ''}" required>
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('last_name')} *</label>
+                                <input type="text" id="ecLastName" value="${d.lastName || ''}" required>
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('id_type_label')}</label>
+                                <select id="ecIdType">
+                                    <option value="israeli" ${(d.idType || 'israeli') === 'israeli' ? 'selected' : ''}>${this.t('id_type_israeli')}</option>
+                                    <option value="foreign" ${d.idType === 'foreign' ? 'selected' : ''}>${this.t('id_type_foreign')}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('id_number')}</label>
+                                <input type="text" id="ecIdNumber" value="${d.idNumber || ''}" inputmode="numeric">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('phone')}</label>
+                                <input type="text" id="ecPhone" value="${d.phone || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('cellphone')}</label>
+                                <input type="text" id="ecCellPhone" value="${d.cellPhone || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('email')}</label>
+                                <input type="email" id="ecEmail" value="${d.email || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('birth_date')}</label>
+                                <input type="date" id="ecBirthDate" value="${d.birthDate || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('father_name')}</label>
+                                <input type="text" id="ecFatherName" value="${d.fatherName || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('mother_name')}</label>
+                                <input type="text" id="ecMotherName" value="${d.motherName || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('mother_maiden')}</label>
+                                <input type="text" id="ecMotherMaidenName" value="${d.motherMaidenName || ''}">
+                            </div>
+                        </div>
+
+                        <h3 style="margin:1rem 0 0.5rem; color:#667eea;">${this.t('address_section')}</h3>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem;">
+                            <div class="form-group">
+                                <label>${this.t('address')}</label>
+                                <input type="text" id="ecAddress" value="${d.address || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('city')}</label>
+                                <input type="text" id="ecCity" value="${d.city || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('country')}</label>
+                                <input type="text" id="ecCountry" value="${d.country || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('zip_code')}</label>
+                                <input type="text" id="ecZipCode" value="${d.zipCode || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('floor')}</label>
+                                <input type="text" id="ecFloor" value="${d.floor || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('entrance')}</label>
+                                <input type="text" id="ecEntrance" value="${d.entrance || ''}">
+                            </div>
+                            <div class="form-group">
+                                <label>${this.t('apartment')}</label>
+                                <input type="text" id="ecApartment" value="${d.apartment || ''}">
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>${this.t('notes')}</label>
+                            <textarea id="ecNotes" rows="3">${d.notes || ''}</textarea>
+                        </div>
+
+                        <button type="submit" class="btn-primary">${this.t('save_changes')}</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')" style="margin-right: 0.5rem;">${this.t('btn_cancel')}</button>
+                    </form>
+                    <div id="editCandidateMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('editCandidateForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                try {
+                    const saveResponse = await fetch(`/api/candidates/${candidateId}/details`, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${auth.getToken()}`
+                        },
+                        body: JSON.stringify({
+                            firstName: document.getElementById('ecFirstName').value,
+                            lastName: document.getElementById('ecLastName').value,
+                            idNumber: document.getElementById('ecIdNumber').value,
+                            idType: document.getElementById('ecIdType').value,
+                            phone: document.getElementById('ecPhone').value,
+                            cellPhone: document.getElementById('ecCellPhone').value,
+                            email: document.getElementById('ecEmail').value,
+                            birthDate: document.getElementById('ecBirthDate').value,
+                            fatherName: document.getElementById('ecFatherName').value,
+                            motherName: document.getElementById('ecMotherName').value,
+                            motherMaidenName: document.getElementById('ecMotherMaidenName').value,
+                            address: document.getElementById('ecAddress').value,
+                            city: document.getElementById('ecCity').value,
+                            country: document.getElementById('ecCountry').value,
+                            zipCode: document.getElementById('ecZipCode').value,
+                            floor: document.getElementById('ecFloor').value,
+                            entrance: document.getElementById('ecEntrance').value,
+                            apartment: document.getElementById('ecApartment').value,
+                            notes: document.getElementById('ecNotes').value
+                        })
+                    });
+                    if (!saveResponse.ok) {
+                        const err = await saveResponse.json();
+                        throw new Error(err.error || 'שגיאה בעדכון');
+                    }
+                    this.showMessage(this.t('cand_updated'), 'success', 'editCandidateMessage');
+                    setTimeout(() => this.showCandidateProfile(candidateId), 1500);
+                } catch (error) {
+                    this.showMessage(error.message, 'error', 'editCandidateMessage');
+                }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showCandidatePermissionsOverride(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const catalog = this.getCandidatePermissionsCatalog();
+
+        try {
+            const response = await fetch(`/api/candidates/${candidateId}`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!response.ok) throw new Error('מועמד לא נמצא');
+            const c = await response.json();
+            const effective = c.effectivePermissions || [];
+
+            const checkboxes = catalog.map(p => `
+                <label style="display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0; cursor: pointer;">
+                    <input type="checkbox" name="ovperm" value="${p.key}" ${effective.includes(p.key) ? 'checked' : ''}
+                        style="width: 18px; height: 18px; cursor: pointer;">
+                    <span>${p.label}</span>
+                </label>
+            `).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>🔑 הרשאות מותאמות אישית — ${c.personalDetails?.firstName || ''} ${c.personalDetails?.lastName || ''}</h2>
+                    <p style="color: #555; margin-bottom: 1rem; background: #f0f4ff; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #764ba2;">
+                        מצב נוכחי: <strong>${c.usesDefaultPermissions ? 'ברירת מחדל' : 'מותאם אישית'}</strong>.
+                        שמירה כאן תיצור הרשאות ייחודיות למועמד זה בלבד (override). אפשר לחזור לברירת המחדל בכל עת.
+                    </p>
+                    <form id="overrideForm">
+                        <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
+                            ${checkboxes}
+                        </div>
+                        <button type="submit" class="btn-primary">💾 שמור הרשאות מותאמות</button>
+                        ${!c.usesDefaultPermissions ? `<button type="button" class="btn-secondary" onclick="dashboard.resetCandidatePermissions('${candidateId}')" style="margin-right: 0.5rem; background:#f59e0b; color:#fff;">↩️ חזרה לברירת מחדל</button>` : ''}
+                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')" style="margin-right: 0.5rem;">ביטול</button>
+                    </form>
+                    <div id="overrideMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('overrideForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const checked = [...document.querySelectorAll('input[name="ovperm"]:checked')].map(cb => cb.value);
+                try {
+                    const saveResponse = await fetch(`/api/candidates/${candidateId}/permissions`, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${auth.getToken()}`
+                        },
+                        body: JSON.stringify({ permissions: checked })
+                    });
+                    if (!saveResponse.ok) {
+                        const err = await saveResponse.json();
+                        throw new Error(err.error || 'שגיאה בשמירה');
+                    }
+                    this.showMessage('הרשאות מותאמות נשמרו!', 'success', 'overrideMessage');
+                    setTimeout(() => this.showCandidateProfile(candidateId), 1500);
+                } catch (error) {
+                    this.showMessage(error.message, 'error', 'overrideMessage');
+                }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async resetCandidatePermissions(candidateId) {
+        try {
+            const response = await fetch(`/api/candidates/${candidateId}/permissions`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${auth.getToken()}`
+                },
+                body: JSON.stringify({ permissions: null })
+            });
+            if (!response.ok) {
+                const err = await response.json();
+                throw new Error(err.error || 'שגיאה');
+            }
+            this.showMessage('ההרשאות אופסו לברירת המחדל', 'success', 'overrideMessage');
+            setTimeout(() => this.showCandidateProfile(candidateId), 1500);
+        } catch (error) {
+            this.showMessage(error.message, 'error', 'overrideMessage');
+        }
+    }
+
+    async showRelativesManager(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const isMainAdmin = auth.getUser().userType === 'main_admin';
+
+        try {
+            const c = await (await fetch(`/api/candidates/${candidateId}`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            })).json();
+            const relatives = c.relatives || [];
+            const cName = `${(c.personalDetails || {}).firstName || ''} ${(c.personalDetails || {}).lastName || ''}`.trim();
+
+            const relRows = relatives.length ? relatives.map(r => `
+                <tr style="${r.forbiddenMarriage ? 'background:#fee2e2;' : ''}">
+                    <td>${r.firstName} ${r.lastName}</td>
+                    <td>${r.gender === 'male' ? this.t('rel_male') : r.gender === 'female' ? this.t('rel_female') : '-'}</td>
+                    <td>${r.matchedCandidateId ? this.t('rel_found_in_system') : this.t('rel_not_found')}</td>
+                    <td>${r.confirmedRelative ? '✅' : '❌'}</td>
+                    <td>${r.forbiddenMarriage ? `<strong style="color:#dc2626;">${this.t('rel_forbidden')}</strong>` : (r.willingToMatch ? this.t('rel_open_to_match') : '—')}</td>
+                    <td style="white-space:nowrap;">
+                        ${r.forbiddenMarriage
+                            ? (isMainAdmin ? `<button class="btn-secondary" style="padding:0.35rem 0.7rem; font-size:0.8rem; background:#f59e0b; color:#fff;" onclick="dashboard.unmarkForbidden('${candidateId}','${r.relativeId}')">${this.t('rel_unmark_forbidden')}</button>` : `<small style="color:#999;">${this.t('rel_main_admin_only')}</small>`)
+                            : `<button class="btn-secondary" style="padding:0.35rem 0.7rem; font-size:0.8rem; background:#dc2626; color:#fff;" onclick="dashboard.markForbidden('${candidateId}','${r.relativeId}')">${this.t('rel_mark_forbidden')}</button>`}
+                        <button class="btn-secondary" style="padding:0.35rem 0.7rem; font-size:0.8rem;" onclick="dashboard.deleteRelative('${candidateId}','${r.relativeId}',${r.forbiddenMarriage})">🗑️</button>
+                    </td>
+                </tr>
+            `).join('') : `<tr><td colspan="6" style="text-align:center; color:#888;">${this.t('rel_none')}</td></tr>`;
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>${this.t('rel_title')} — ${cName}</h2>
+
+                    <h3 style="margin:1rem 0 0.5rem; color:#667eea;">${this.t('rel_search_title')}</h3>
+                    <div style="background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
+                        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:flex-end;">
+                            <div><label style="display:block; font-size:0.85rem;">${this.t('first_name')}</label><input type="text" id="relFirstName" style="padding:0.5rem;"></div>
+                            <div><label style="display:block; font-size:0.85rem;">${this.t('last_name')}</label><input type="text" id="relLastName" style="padding:0.5rem;"></div>
+                            <div><label style="display:block; font-size:0.85rem;">${this.t('rel_gender')}</label>
+                                <select id="relGender" style="padding:0.5rem;">
+                                    <option value="">—</option>
+                                    <option value="male">${this.t('rel_male')}</option>
+                                    <option value="female">${this.t('rel_female')}</option>
+                                </select>
+                            </div>
+                            <button class="btn-primary" style="padding:0.55rem 1rem;" onclick="dashboard.searchRelative('${candidateId}')">${this.t('rel_search_btn')}</button>
+                        </div>
+                        <div id="relSearchResults" style="margin-top:1rem;"></div>
+                    </div>
+
+                    <h3 style="margin-bottom:0.5rem; color:#667eea;">${this.t('rel_list_title')}</h3>
+                    <table class="users-table" style="width:100%;">
+                        <thead><tr><th>${this.t('cand_name')}</th><th>${this.t('rel_gender')}</th><th>${this.t('rel_in_system')}</th><th>${this.t('rel_confirmed')}</th><th>${this.t('cand_status')}</th><th>${this.t('actions')}</th></tr></thead>
+                        <tbody>${relRows}</tbody>
+                    </table>
+
+                    <p style="color:#666; font-size:0.85rem; margin-top:1rem; background:#fef3c7; padding:0.75rem; border-radius:5px;">
+                        ${this.t('rel_warning')}
+                    </p>
+                    <button class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')" style="margin-top:1rem;">${this.t('rel_back_to_profile')}</button>
+                    <div id="relMessage"></div>
+                </div>
+            `;
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color:red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async searchRelative(candidateId) {
+        const results = document.getElementById('relSearchResults');
+        const firstName = document.getElementById('relFirstName').value.trim();
+        const lastName = document.getElementById('relLastName').value.trim();
+        const gender = document.getElementById('relGender').value;
+        if (!firstName && !lastName) { results.innerHTML = `<span style="color:#888;">${this.t('rel_enter_name')}</span>`; return; }
+        results.innerHTML = '🔍 מחפש...';
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/relatives/search`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ firstName, lastName, gender })
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'שגיאה');
+
+            let html = `<p style="margin-bottom:0.5rem;"><strong>${d.count} ${this.t('rel_results')}.</strong></p>`;
+            if (d.count) {
+                html += d.results.map(p => `
+                    <div style="border:1px solid #e0e0e0; border-radius:5px; padding:0.75rem; margin-bottom:0.5rem;">
+                        <strong>${p.firstName} ${p.lastName}</strong> ${p.phone ? '· ' + p.phone : ''}<br>
+                        <small style="color:#666;">אב: ${p.fatherName || '-'} · אם: ${p.motherName || '-'} ${p.address ? '· ' + p.address : ''}</small><br>
+                        <button class="btn-primary" style="padding:0.4rem 0.8rem; font-size:0.85rem; margin-top:0.5rem;"
+                            onclick="dashboard.confirmRelative('${candidateId}','${p.candidateId}','${(p.firstName||'').replace(/'/g,'')}','${(p.lastName||'').replace(/'/g,'')}')">${this.t('rel_is_relative')}</button>
+                    </div>
+                `).join('');
+            }
+            html += `<div style="margin-top:0.5rem;"><button class="btn-secondary" style="padding:0.4rem 0.8rem; font-size:0.85rem;"
+                onclick="dashboard.confirmRelative('${candidateId}','','${firstName.replace(/'/g,'')}','${lastName.replace(/'/g,'')}')">${this.t('rel_add_manual')}</button></div>`;
+            results.innerHTML = html;
+        } catch (error) {
+            results.innerHTML = `<span style="color:red;">❌ ${error.message}</span>`;
+        }
+    }
+
+    async confirmRelative(candidateId, matchedId, firstName, lastName) {
+        const gender = document.getElementById('relGender') ? document.getElementById('relGender').value : '';
+        const willing = confirm(this.t('rel_willing_confirm'));
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/relatives`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({
+                    firstName, lastName, gender,
+                    matchedCandidateId: matchedId || null,
+                    confirmedRelative: true,
+                    willingToMatch: willing,
+                    forbiddenMarriage: false
+                })
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            this.showRelativesManager(candidateId);
+        } catch (error) {
+            this.showMessage(error.message, 'error', 'relMessage');
+        }
+    }
+
+    async markForbidden(candidateId, relativeId) {
+        if (!confirm(this.t('rel_mark_forbidden_confirm'))) return;
+        await this._updateRelative(candidateId, relativeId, { forbiddenMarriage: true, willingToMatch: false });
+    }
+
+    async unmarkForbidden(candidateId, relativeId) {
+        if (!confirm(this.t('rel_unmark_forbidden_confirm'))) return;
+        await this._updateRelative(candidateId, relativeId, { forbiddenMarriage: false });
+    }
+
+    async _updateRelative(candidateId, relativeId, body) {
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/relatives/${relativeId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify(body)
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            this.showRelativesManager(candidateId);
+        } catch (error) {
+            alert('❌ ' + error.message);
+        }
+    }
+
+    async deleteRelative(candidateId, relativeId, isForbidden) {
+        if (isForbidden && auth.getUser().userType !== 'main_admin') {
+            alert(this.t('rel_forbidden_cant_remove'));
+            return;
+        }
+        if (!confirm(this.t('rel_delete_confirm'))) return;
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/relatives/${relativeId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            this.showRelativesManager(candidateId);
+        } catch (error) {
+            alert('❌ ' + error.message);
+        }
+    }
+
+    async showAllCandidates() {
+        const container = document.getElementById('candidatesContainer');
+        container.innerHTML = `<p>${this.t('cand_loading')}</p>`;
+
+        try {
+            const response = await fetch('/api/candidates', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) throw new Error('Error loading candidates');
+
+            const candidates = await response.json();
+
+            if (!candidates.length) {
+                container.innerHTML = `<p>${this.t('cand_none')}</p>`;
+                return;
+            }
+
+            let html = `
+                <h3>${this.t('cand_list_title')}</h3>
+                <table class="users-table" style="width: 100%;">
+                    <thead>
+                        <tr>
+                            <th>${this.t('cand_name')}</th>
+                            <th>${this.t('cand_cellphone')}</th>
+                            <th>${this.t('cand_status')}</th>
+                            <th>${this.t('cand_questionnaire')}</th>
+                            <th>${this.t('actions')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            candidates.forEach(c => {
+                const hasQuestionnaire = c.questionnaire && c.questionnaire.answers ? '✅' : '❌';
+                const d = c.personalDetails || {};
+                const name = (d.firstName || d.lastName) ? `${d.firstName || ''} ${d.lastName || ''}`.trim() : `${c.candidateId.substring(0, 8)}...`;
+                html += `
+                    <tr ondblclick="dashboard.showCandidateProfile('${c.candidateId}')" style="cursor: pointer;">
+                        <td>${name}</td>
+                        <td>${d.cellPhone || d.phone || '-'}</td>
+                        <td>${this.getStatusLabel(c.status)}</td>
+                        <td>${hasQuestionnaire}</td>
+                        <td>
+                            <button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem; margin-left: 0.4rem;"
+                                onclick="dashboard.showCandidateProfile('${c.candidateId}')">
+                                ${this.t('cand_details')}
+                            </button>
+                            <button class="btn-secondary" style="padding: 0.5rem 1rem; font-size: 0.9rem;"
+                                onclick="dashboard.showStatusChanger('${c.candidateId}')">
+                                ${this.t('cand_change_status')}
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                    </tbody>
+                </table>
+                <p style="margin-top: 1rem; color: #666;">${this.t('cand_total')} ${candidates.length}</p>
+            `;
+
+            container.innerHTML = html;
+        } catch (error) {
+            container.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    showCandidatesByStatus() {
+        const container = document.getElementById('candidatesContainer');
+        const statuses = ['registration', 'active', 'in_process', 'paused', 'married', 'archive', 'not_wanted'];
+
+        container.innerHTML = `
+            <h3>סינון לפי סטטוס</h3>
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 1.5rem;">
+                ${statuses.map(s => `
+                    <button class="btn-primary" style="padding: 0.75rem;" onclick="dashboard.filterByStatus('${s}')">
+                        ${this.getStatusLabel(s)}
+                    </button>
+                `).join('')}
+            </div>
+            <div id="statusFilterResults"></div>
+        `;
+    }
+
+    async filterByStatus(status) {
+        const container = document.getElementById('statusFilterResults');
+        container.innerHTML = '<p>📋 טוען...</p>';
+
+        try {
+            const response = await fetch(`/api/candidates/by-status/${status}`, {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            const data = await response.json();
+            const candidates = data.candidates || [];
+
+            if (!candidates.length) {
+                container.innerHTML = `<p>אין מועמדים עם סטטוס: ${this.getStatusLabel(status)}</p>`;
+                return;
+            }
+
+            let html = `
+                <h4>${this.getStatusLabel(status)} (${candidates.length})</h4>
+                <table class="users-table" style="width: 100%; margin-top: 1rem;">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>פעולות</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            candidates.forEach(c => {
+                html += `
+                    <tr>
+                        <td>${c.candidateId.substring(0, 12)}...</td>
+                        <td>
+                            <button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem; margin-left: 0.4rem;"
+                                onclick="dashboard.showStatusChanger('${c.candidateId}')">
+                                שנה סטטוס
+                            </button>
+                            <button class="btn-secondary" style="padding: 0.5rem 1rem; font-size: 0.9rem;"
+                                onclick="dashboard.showCandidateHistory('${c.candidateId}')">
+                                📜 היסטוריה
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                    </tbody>
+                </table>
+            `;
+
+            container.innerHTML = html;
+        } catch (error) {
+            container.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async showArchiveView() {
+        const contentContainer = document.getElementById('contentContainer');
+        const statuses = ['registration', 'active', 'in_process', 'paused', 'married', 'archive', 'not_wanted'];
+
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>🏛️ ארכיון וסטטוסים</h2>
+                <p style="color: #666; margin-bottom: 1.5rem;">בחר סטטוס כדי לצפות במועמדים, לשנות סטטוס או לראות היסטוריית שינויים.</p>
+
+                <div id="statusOverview" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; margin-bottom: 2rem;">
+                    <p>📊 טוען מונים...</p>
+                </div>
+
+                <h3 style="margin-bottom: 1rem;">סינון לפי סטטוס</h3>
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 1.5rem;">
+                    ${statuses.map(s => `
+                        <button class="btn-primary" style="padding: 0.75rem;" onclick="dashboard.filterByStatus('${s}')">
+                            ${this.getStatusLabel(s)}
+                        </button>
+                    `).join('')}
+                </div>
+                <div id="statusFilterResults"></div>
+            </div>
+        `;
+
+        // Load counts per status
+        try {
+            const response = await fetch('/api/candidates', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            const candidates = response.ok ? await response.json() : [];
+            const list = Array.isArray(candidates) ? candidates : (candidates.candidates || []);
+
+            const counts = {};
+            statuses.forEach(s => counts[s] = 0);
+            list.forEach(c => {
+                const st = c.status || 'registration';
+                counts[st] = (counts[st] || 0) + 1;
+            });
+
+            const overview = document.getElementById('statusOverview');
+            overview.innerHTML = statuses.map(s => `
+                <div style="background: #f0f4ff; padding: 1rem; border-radius: 5px; text-align: center; cursor: pointer;"
+                    onclick="dashboard.filterByStatus('${s}')">
+                    <div style="font-size: 1.8rem; font-weight: bold; color: #667eea;">${counts[s]}</div>
+                    <div style="color: #666; margin-top: 0.4rem; font-size: 0.85rem;">${this.getStatusLabel(s)}</div>
+                </div>
+            `).join('');
+        } catch (error) {
+            const overview = document.getElementById('statusOverview');
+            if (overview) overview.innerHTML = `<p style="color: red;">❌ שגיאה בטעינת מונים: ${error.message}</p>`;
+        }
+    }
+
+    async showCandidateHistory(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📜 טוען היסטוריה...</p>';
+
+        try {
+            const response = await fetch(`/api/candidates/${candidateId}/history`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+
+            if (!response.ok) throw new Error('שגיאה בטעינת היסטוריה');
+
+            const history = await response.json();
+
+            let html = `
+                <div class="card">
+                    <h2>📜 היסטוריית סטטוסים</h2>
+                    <p style="color: #666; margin-bottom: 1.5rem;">מועמד: ${candidateId.substring(0, 12)}...</p>
+            `;
+
+            if (!history.length) {
+                html += '<p>אין שינויי סטטוס מתועדים למועמד זה.</p>';
+            } else {
+                html += `
+                    <table class="users-table" style="width: 100%;">
+                        <thead>
+                            <tr>
+                                <th>מ-</th>
+                                <th>אל</th>
+                                <th>סיבה</th>
+                                <th>הערות</th>
+                                <th>תאריך</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                `;
+                history.slice().reverse().forEach(h => {
+                    const date = h.changedAt ? new Date(h.changedAt).toLocaleString('he-IL') : '-';
+                    html += `
+                        <tr>
+                            <td>${this.getStatusLabel(h.oldStatus)}</td>
+                            <td>${this.getStatusLabel(h.newStatus)}</td>
+                            <td>${h.reason || '-'}</td>
+                            <td>${h.notes || '-'}</td>
+                            <td style="font-size: 0.85rem;">${date}</td>
+                        </tr>
+                    `;
+                });
+                html += '</tbody></table>';
+            }
+
+            html += `
+                    <button class="btn-secondary" onclick="dashboard.showArchiveView()" style="margin-top: 1.5rem;">חזור</button>
+                </div>
+            `;
+
+            contentContainer.innerHTML = html;
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    showStatusChanger(candidateId) {
+        const statuses = ['registration', 'active', 'in_process', 'paused', 'married', 'archive', 'not_wanted'];
+        const container = document.getElementById('contentContainer');
+
+        container.innerHTML = `
+            <div class="card">
+                <h2>🏷️ שנה סטטוס</h2>
+                <p style="margin-bottom: 1rem; color: #666;">מועמד: ${candidateId.substring(0, 12)}...</p>
+                <form id="statusChangeForm">
+                    <div class="form-group">
+                        <label>סטטוס חדש:</label>
+                        <select id="newStatus" required>
+                            <option value="">בחר סטטוס</option>
+                            ${statuses.map(s => `<option value="${s}">${this.getStatusLabel(s)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>סיבה:</label>
+                        <input type="text" id="reason" placeholder="לדוגמא: מתוך בקשת מועמד">
+                    </div>
+                    <div class="form-group">
+                        <label>הערות:</label>
+                        <textarea id="notes" placeholder="הערות נוספות" rows="3"></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary">✅ עדכן סטטוס</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">ביטול</button>
+                </form>
+                <div id="statusMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('statusChangeForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            try {
+                const response = await fetch(`/api/candidates/${candidateId}/update-status`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${auth.getToken()}`
+                    },
+                    body: JSON.stringify({
+                        status: document.getElementById('newStatus').value,
+                        reason: document.getElementById('reason').value,
+                        notes: document.getElementById('notes').value
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) throw new Error(data.error);
+
+                this.showMessage('סטטוס עודכן בהצלחה!', 'success', 'statusMessage');
+                setTimeout(() => this.showCandidatesView(), 1500);
+            } catch (error) {
+                this.showMessage(`❌ ${error.message}`, 'error', 'statusMessage');
+            }
+        });
+    }
+
+    getStatusLabel(status) {
+        const labels = {
+            'registration': '📝 רישום',
+            'active': '✅ פעיל',
+            'in_process': '⏳ בתהליך',
+            'paused': '⏸️ מושהה',
+            'married': '💍 נשוי/ה',
+            'archive': '📦 ארכיון',
+            'not_wanted': '❌ לא רוצה'
+        };
+        return labels[status] || status;
+    }
+
+    async showStatisticsView() {
+        if (!auth.hasPermission('view_action_history')) {
+            document.getElementById('contentContainer').innerHTML = `<p>${this.t('no_permission')}</p>`;
+            return;
+        }
+
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📊 טוען סטטיסטיקות...</p>';
+
+        try {
+            const response = await fetch('/api/statistics/detailed', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) throw new Error('שגיאה בטעינת סטטיסטיקות');
+
+            const stats = await response.json();
+
+            let html = `
+                <div class="card">
+                    <h2>📊 סטטיסטיקות מערכת</h2>
+                    <hr style="margin: 1rem 0;">
+
+                    <h3>👫 מועמדים</h3>
+                    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 2rem;">
+                        <div style="background: #f0f4ff; padding: 1rem; border-radius: 5px; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold; color: #667eea;">${stats.candidates.total}</div>
+                            <div style="color: #666; margin-top: 0.5rem;">סה"כ מועמדים</div>
+                        </div>
+                        <div style="background: #d1fae5; padding: 1rem; border-radius: 5px; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold; color: #10b981;">${stats.candidates.withQuestionnaire}</div>
+                            <div style="color: #666; margin-top: 0.5rem;">השלימו שאלון</div>
+                        </div>
+                        <div style="background: #fed7aa; padding: 1rem; border-radius: 5px; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold; color: #f59e0b;">${stats.candidates.completionRate}%</div>
+                            <div style="color: #666; margin-top: 0.5rem;">שיעור השלמה</div>
+                        </div>
+                    </div>
+
+                    <h3>💑 התאמות</h3>
+                    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 2rem;">
+                        <div style="background: #f3e8ff; padding: 1rem; border-radius: 5px; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold; color: #a855f7;">${stats.matches.total}</div>
+                            <div style="color: #666; margin-top: 0.5rem;">סה"כ התאמות</div>
+                        </div>
+                        <div style="background: #fee2e2; padding: 1rem; border-radius: 5px; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold; color: #ef4444;">${stats.matches.highQuality}</div>
+                            <div style="color: #666; margin-top: 0.5rem;">התאמות איכותיות</div>
+                        </div>
+                        <div style="background: #e0e7ff; padding: 1rem; border-radius: 5px; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold; color: #6366f1;">${stats.matches.averagePercentage}%</div>
+                            <div style="color: #666; margin-top: 0.5rem;">ממוצע התאמה</div>
+                        </div>
+                    </div>
+
+                    <h3>📈 חלוקת סטטוסים</h3>
+                    <table class="users-table" style="width: 100%; margin-bottom: 2rem;">
+                        <thead>
+                            <tr>
+                                <th>סטטוס</th>
+                                <th>כמות</th>
+                                <th>אחוז</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+            `;
+
+            const totalCandidates = stats.candidates.total;
+            Object.entries(stats.candidates.byStatus).forEach(([status, count]) => {
+                const percentage = totalCandidates > 0 ? Math.round((count / totalCandidates) * 100) : 0;
+                html += `
+                    <tr>
+                        <td>${this.getStatusLabel(status)}</td>
+                        <td>${count}</td>
+                        <td>
+                            <div style="background: #f0f4ff; padding: 0.5rem; border-radius: 3px; text-align: center;">
+                                ${percentage}%
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                        </tbody>
+                    </table>
+
+                    <h3>👥 משתמשים</h3>
+                    <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1rem;">
+                        <p><strong>סה"כ משתמשים:</strong> ${stats.users.total}</p>
+                        ${Object.entries(stats.users.byType).map(([type, count]) => `
+                            <p style="margin: 0.5rem 0;">• ${this.getUserTypeLabel(type)}: ${count}</p>
+                        `).join('')}
+                    </div>
+
+                    <p style="margin-top: 1rem; color: #999; font-size: 0.9rem;">
+                        ✅ עדכון אחרון: ${new Date(stats.timestamp).toLocaleString('he-IL')}
+                    </p>
+                </div>
+            `;
+
+            contentContainer.innerHTML = html;
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+        }
+    }
+
+    getUserTypeLabel(userType) {
+        if (typeof i18n !== 'undefined') {
+            const k = 'ut_' + userType;
+            const v = i18n.t(k);
+            if (v !== k) return v;
+        }
+        const labels = {
+            'main_admin': 'מנהל ראשי',
+            'admin': 'מנהל',
+            'matchmaker': 'שדכן',
+            'candidate': 'מועמד',
+            'recommender': 'ממליץ'
+        };
+        return labels[userType] || userType;
+    }
+
+    showMatchesView() {
+        if (!auth.hasPermission('request_group_match') && !auth.hasPermission('request_private_match')) {
+            document.getElementById('contentContainer').innerHTML = `<p>${this.t('no_permission')}</p>`;
+            return;
+        }
+
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>💑 התאמות</h2>
+                <div style="margin-bottom: 1.5rem;">
+                    <button class="btn-primary" onclick="dashboard.showBestMatches()" style="margin-left: 0.5rem;">🏆 התאמות הטובות ביותר</button>
+                    <button class="btn-primary" onclick="dashboard.showPrivateMatch()">🔍 חיפוש פרטני</button>
+                </div>
+                <div id="matchesContainer" style="margin-top: 1.5rem;">
+                    <p>בחר אפשרות להציג התאמות</p>
+                </div>
+            </div>
+        `;
+    }
+
+    async showBestMatches() {
+        const container = document.getElementById('matchesContainer');
+        container.innerHTML = '<p>📋 טוען התאמות...</p>';
+
+        try {
+            const response = await fetch('/api/matches/find-best', {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('שגיאה בטעינת התאמות');
+            }
+
+            const data = await response.json();
+            const matches = data.topMatches || [];
+
+            if (!matches.length) {
+                container.innerHTML = '<p>לא נמצאו התאמות</p>';
+                return;
+            }
+
+            let html = `
+                <h3>🏆 10 התאמות הטובות ביותר</h3>
+                <table class="users-table" style="width: 100%;">
+                    <thead>
+                        <tr>
+                            <th>מועמד 1</th>
+                            <th>מועמד 2</th>
+                            <th>אחוז התאמה</th>
+                            <th>פעולות</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            matches.forEach((match, idx) => {
+                const percentage = match.matchPercentage;
+                const statusColor = percentage > 75 ? '#10b981' : percentage > 50 ? '#f59e0b' : '#ef4444';
+                html += `
+                    <tr>
+                        <td>${match.candidate1Id.substring(0, 8)}...</td>
+                        <td>${match.candidate2Id.substring(0, 8)}...</td>
+                        <td>
+                            <div style="background: ${statusColor}; color: white; padding: 0.5rem; border-radius: 5px; text-align: center; font-weight: 600;">
+                                ${percentage}%
+                            </div>
+                        </td>
+                        <td>
+                            <button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem;"
+                                onclick="dashboard.showMatchDetails('${match.candidate1Id}', '${match.candidate2Id}')">
+                                הצג פרטים
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                    </tbody>
+                </table>
+                <p style="margin-top: 1rem; font-size: 0.9rem; color: #666;">סה"כ ${data.totalPossibleMatches} התאמות אפשריות</p>
+            `;
+
+            container.innerHTML = html;
+        } catch (error) {
+            container.innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+        }
+    }
+
+    showPrivateMatch() {
+        const container = document.getElementById('matchesContainer');
+        container.innerHTML = `
+            <h3>🔍 חיפוש פרטני</h3>
+            <div style="margin-bottom: 1rem;">
+                <label>בחר מועמד:</label>
+                <input type="text" id="candidateIdInput" placeholder="הזן ID של מועמד" style="width: 100%; padding: 0.5rem; border: 2px solid #e0e0e0; border-radius: 5px; margin-top: 0.5rem;">
+                <button class="btn-primary" style="margin-top: 0.5rem;" onclick="dashboard.searchMatches()">🔍 חפש התאמות</button>
+            </div>
+            <div id="privateMatchResults"></div>
+        `;
+    }
+
+    async searchMatches() {
+        const candidateId = document.getElementById('candidateIdInput').value;
+        if (!candidateId) {
+            alert('בבקשה הזן ID של מועמד');
+            return;
+        }
+
+        const resultsContainer = document.getElementById('privateMatchResults');
+        resultsContainer.innerHTML = '<p>📋 טוען התאמות...</p>';
+
+        try {
+            const response = await fetch(`/api/matches/find-for-candidate/${candidateId}`, {
+                headers: {
+                    'Authorization': `Bearer ${auth.getToken()}`
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('מועמד לא נמצא');
+            }
+
+            const data = await response.json();
+            const matches = data.matches || [];
+
+            if (!matches.length) {
+                resultsContainer.innerHTML = '<p>לא נמצאו התאמות למועמד זה</p>';
+                return;
+            }
+
+            let html = `
+                <h4>התאמות עבור מועמד ${candidateId.substring(0, 8)}...</h4>
+                <table class="users-table" style="width: 100%; margin-top: 1rem;">
+                    <thead>
+                        <tr>
+                            <th>מועמד</th>
+                            <th>סטטוס</th>
+                            <th>אחוז התאמה</th>
+                            <th>פעולות</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            matches.forEach(match => {
+                const percentage = match.matchPercentage;
+                const statusColor = percentage > 75 ? '#10b981' : percentage > 50 ? '#f59e0b' : '#ef4444';
+                html += `
+                    <tr>
+                        <td>${match.candidateId.substring(0, 8)}...</td>
+                        <td>${match.status}</td>
+                        <td>
+                            <div style="background: ${statusColor}; color: white; padding: 0.5rem; border-radius: 5px; text-align: center; font-weight: 600;">
+                                ${percentage}%
+                            </div>
+                        </td>
+                        <td>
+                            <button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem;">
+                                פנה
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                    </tbody>
+                </table>
+            `;
+
+            resultsContainer.innerHTML = html;
+        } catch (error) {
+            resultsContainer.innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+        }
+    }
+
+    showMatchDetails(candidate1Id, candidate2Id) {
+        alert(`שפר התאמה בין:\n${candidate1Id}\n${candidate2Id}`);
+    }
+
+    showMessage(message, type, elementId = 'passwordMessage') {
+        const element = document.getElementById(elementId);
+        element.className = `message message-${type}`;
+        element.textContent = message;
+    }
+
+}
+
+// Initialize dashboard when page loads
+let dashboard;
+document.addEventListener('DOMContentLoaded', () => {
+    dashboard = new Dashboard();
+});

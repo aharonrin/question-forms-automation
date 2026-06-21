@@ -1,0 +1,11 @@
+{
+  "default": [
+    "fill_questionnaire",
+    "edit_questionnaire",
+    "edit_own_profile",
+    "view_offers",
+    "respond_to_offers",
+    "view_own_matches",
+    "view_recommendations"
+  ]
+}
