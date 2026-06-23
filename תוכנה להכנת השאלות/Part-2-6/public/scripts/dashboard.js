@@ -31,9 +31,92 @@ class Dashboard {
             };
         }
 
+        const user = auth.getUser();
+        if (user.mustChangePassword) {
+            this.showForcePasswordChange();
+            return;
+        }
+
         this.setupUI();
         this.buildNavigation();
         this.showHomeView();
+    }
+
+    showForcePasswordChange() {
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card" style="max-width: 500px; margin: 2rem auto;">
+                <h2>🔐 חובה להחליף סיסמא</h2>
+                <p style="color: #555; margin-bottom: 1rem; background: #fef3c7; padding: 0.75rem; border-radius: 5px;">
+                    זוהי הכניסה הראשונה שלך למערכת. עליך להחליף את הסיסמא הראשונית לסיסמא חזקה.
+                </p>
+                <form id="forceChangeForm">
+                    <div class="form-group">
+                        <label>סיסמא נוכחית (מספר הזיהוי)</label>
+                        <input type="password" id="fcOldPassword" required>
+                    </div>
+                    <div class="form-group">
+                        <label>סיסמא חדשה</label>
+                        <input type="password" id="fcNewPassword" required minlength="8">
+                        <small style="color: #888; display: block; margin-top: 0.3rem;">
+                            לפחות 8 תווים | אות גדולה + קטנה באנגלית | מספר | סימן מיוחד (@, #, !, $ וכו')
+                        </small>
+                    </div>
+                    <div class="form-group">
+                        <label>אימות סיסמא חדשה</label>
+                        <input type="password" id="fcConfirmPassword" required>
+                    </div>
+                    <button type="submit" class="btn-primary">🔑 החלף סיסמא</button>
+                </form>
+                <div id="fcMessage"></div>
+            </div>
+        `;
+
+        document.getElementById('forceChangeForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const oldPw = document.getElementById('fcOldPassword').value;
+            const newPw = document.getElementById('fcNewPassword').value;
+            const confirmPw = document.getElementById('fcConfirmPassword').value;
+
+            if (newPw !== confirmPw) {
+                this.showMessage('הסיסמאות אינן תואמות', 'error', 'fcMessage');
+                return;
+            }
+
+            const pwErrors = [];
+            if (newPw.length < 8) pwErrors.push('לפחות 8 תווים');
+            if (!/[a-z]/.test(newPw)) pwErrors.push('אות קטנה באנגלית');
+            if (!/[A-Z]/.test(newPw)) pwErrors.push('אות גדולה באנגלית');
+            if (!/[0-9]/.test(newPw)) pwErrors.push('מספר');
+            if (!/[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]/.test(newPw)) pwErrors.push('סימן מיוחד');
+            if (pwErrors.length) {
+                this.showMessage('הסיסמא חסרה: ' + pwErrors.join(', '), 'error', 'fcMessage');
+                return;
+            }
+
+            try {
+                const resp = await fetch('/api/auth/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({ oldPassword: oldPw, newPassword: newPw })
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.error || 'שגיאה');
+
+                const user = auth.getUser();
+                user.mustChangePassword = false;
+                localStorage.setItem('user', JSON.stringify(user));
+                auth.user = user;
+
+                this.showMessage('סיסמא שונתה בהצלחה! מעביר לדשבורד...', 'success', 'fcMessage');
+                setTimeout(() => {
+                    this.setupUI();
+                    this.buildNavigation();
+                    this.showHomeView();
+                }, 1500);
+            } catch (err) {
+                this.showMessage(err.message, 'error', 'fcMessage');
+            }
+        });
     }
 
     setupUI() {
@@ -95,6 +178,14 @@ class Dashboard {
                 { id: 'my-profile', label: T('nav_my_profile'), show: true },
                 { id: 'questionnaire', label: T('nav_questionnaire'), show: true },
                 { id: 'offers', label: T('nav_offers'), show: true }
+            );
+        }
+
+        // Medical users menus
+        if (['medical_matchmaker', 'medical_expert'].includes(user.userType)) {
+            menuItems.push(
+                { id: 'candidates', label: T('nav_candidates'), show: auth.hasPermission('add_candidate') || auth.hasPermission('view_public_profile') },
+                { id: 'matches', label: T('nav_matches'), show: auth.hasPermission('request_group_match') || auth.hasPermission('request_private_match') }
             );
         }
 
@@ -170,6 +261,15 @@ class Dashboard {
                 break;
             case 'settings':
                 this.showSettingsView();
+                break;
+            case 'my-profile':
+                this.showMyCandidateProfile();
+                break;
+            case 'questionnaire':
+                this.showQuestionnaireLink();
+                break;
+            case 'offers':
+                this.showOffersView();
                 break;
             default:
                 contentContainer.innerHTML = '<p>תצוגה זו עדיין לא פותחה</p>';
@@ -400,6 +500,8 @@ class Dashboard {
                     <button class="btn-primary" onclick="dashboard.filterUsersByRole('admin')">🟠 מנהלים</button>
                     <button class="btn-primary" onclick="dashboard.filterUsersByRole('matchmaker')">🟡 שדכנים</button>
                     <button class="btn-primary" onclick="dashboard.filterUsersByRole('candidate')">🟢 מועמדים</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('medical_matchmaker')" style="margin-left: 0.5rem;">🏥 שדכנים רפואיים</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('medical_expert')" style="margin-left: 0.5rem;">⚕️ מומחים רפואיים</button>
                 </div>
                 <div id="roleFilterResults"></div>
             </div>
@@ -603,6 +705,11 @@ class Dashboard {
             { key: 'search_relatives',           label: 'חיפוש קרובי משפחה' },
             { key: 'mark_forbidden_marriage',    label: 'סימון כפסול חיתון' },
             { key: 'unmark_forbidden_marriage',  label: 'ביטול סימון כפסול חיתון' },
+            { key: 'view_public_profile',        label: 'צפייה בפרופיל ציבורי' },
+            { key: 'view_private_profile',       label: 'צפייה בפרופיל פרטי' },
+            { key: 'view_medical_data',          label: 'צפייה בנתונים רפואיים' },
+            { key: 'upload_files',               label: 'העלאת קבצים' },
+            { key: 'manage_file_permissions',    label: 'ניהול הרשאות קבצים' },
         ];
 
         try {
@@ -679,12 +786,16 @@ class Dashboard {
                 <h2>➕ יצירת משתמש חדש</h2>
                 <form id="createUserForm">
                     <div class="form-group">
-                        <label>שם משתמש</label>
-                        <input type="text" id="newUsername" placeholder="שם משתמש ייחודי" required>
+                        <label>שם משתמש (אותיות אנגליות ומספרים בלבד)</label>
+                        <div style="display:flex; gap:0.5rem; align-items:center;">
+                            <input type="text" id="newUsername" placeholder="לדוגמא: MosheCohen1" required pattern="^[A-Za-z][A-Za-z0-9]{2,}$" style="flex:1;">
+                            <button type="button" class="btn-secondary" onclick="dashboard.checkUsernameAvailability()" style="padding:0.4rem 0.8rem; font-size:0.85rem;">🔍 בדוק זמינות</button>
+                        </div>
+                        <div id="usernameStatus" style="margin-top:0.3rem; font-size:0.85rem;"></div>
                     </div>
                     <div class="form-group">
-                        <label>סיסמא</label>
-                        <input type="password" id="newUserPassword" placeholder="סיסמא (לפחות 6 תווים)" required>
+                        <label>מספר זיהוי (ת.ז. / מספר אחר — ישמש כסיסמא ראשונית)</label>
+                        <input type="text" id="newUserIdNumber" placeholder="מספר זיהוי" required>
                     </div>
                     <div class="form-group">
                         <label>דוא"ל</label>
@@ -698,8 +809,13 @@ class Dashboard {
                             <option value="matchmaker">שדכן</option>
                             <option value="candidate">מועמד</option>
                             <option value="recommender">ממליץ</option>
+                            <option value="medical_matchmaker">שדכן רפואי</option>
+                            <option value="medical_expert">מומחה רפואי</option>
                         </select>
                     </div>
+                    <p style="color: #555; font-size: 0.85rem; background: #fef3c7; padding: 0.75rem; border-radius: 5px; margin-bottom: 1rem;">
+                        ⚠️ הסיסמא הראשונית תהיה מספר הזיהוי. בכניסה הראשונה המשתמש יידרש להחליף סיסמא לסיסמא חזקה.
+                    </p>
                     <button type="submit" class="btn-primary">✅ יצור משתמש</button>
                     <button type="button" class="btn-secondary" onclick="dashboard.showUsersView()">ביטול</button>
                 </form>
@@ -711,12 +827,16 @@ class Dashboard {
             e.preventDefault();
 
             const username = document.getElementById('newUsername').value.trim();
-            const password = document.getElementById('newUserPassword').value;
+            const idNumber = document.getElementById('newUserIdNumber').value.trim();
             const email = document.getElementById('newUserEmail').value;
             const userType = document.getElementById('newUserType').value;
 
-            if (password.length < 6) {
-                this.showMessage('סיסמא חייבת להיות לפחות 6 תווים', 'error', 'createUserMessage');
+            if (!/^[A-Za-z][A-Za-z0-9]{2,}$/.test(username)) {
+                this.showMessage('שם משתמש חייב להיות באותיות אנגליות (ומספרים), לפחות 3 תווים, ולהתחיל באות', 'error', 'createUserMessage');
+                return;
+            }
+            if (!idNumber) {
+                this.showMessage('מספר זיהוי נדרש', 'error', 'createUserMessage');
                 return;
             }
 
@@ -729,7 +849,7 @@ class Dashboard {
                     },
                     body: JSON.stringify({
                         username,
-                        password,
+                        idNumber,
                         email,
                         userType
                     })
@@ -741,12 +861,35 @@ class Dashboard {
                     throw new Error(data.error || 'שגיאה ביצירת משתמש');
                 }
 
-                this.showMessage('משתמש נוצר בהצלחה!', 'success', 'createUserMessage');
+                this.showMessage(`משתמש נוצר בהצלחה! הסיסמא הראשונית: ${data.initialPassword || idNumber}`, 'success', 'createUserMessage');
                 setTimeout(() => this.showUsersView(), 1500);
             } catch (error) {
                 this.showMessage(error.message, 'error', 'createUserMessage');
             }
         });
+    }
+
+    async checkUsernameAvailability() {
+        const username = document.getElementById('newUsername').value.trim();
+        const status = document.getElementById('usernameStatus');
+        if (!username) { status.innerHTML = '<span style="color:#ef4444;">הזן שם משתמש</span>'; return; }
+        if (!/^[A-Za-z][A-Za-z0-9]{2,}$/.test(username)) {
+            status.innerHTML = '<span style="color:#ef4444;">שם משתמש חייב להתחיל באות אנגלית, לכלול רק אותיות ומספרים, ולפחות 3 תווים</span>';
+            return;
+        }
+        try {
+            const resp = await fetch('/api/users/check-username', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ username })
+            });
+            const data = await resp.json();
+            if (data.available) {
+                status.innerHTML = `<span style="color:#10b981;">✅ שם המשתמש "${username}" פנוי</span>`;
+            } else {
+                status.innerHTML = `<span style="color:#ef4444;">❌ ${data.error || 'שם המשתמש תפוס'}</span>`;
+            }
+        } catch (e) { status.innerHTML = `<span style="color:#ef4444;">❌ שגיאה בבדיקה</span>`; }
     }
 
     showCategoriesView() {
@@ -1360,6 +1503,7 @@ class Dashboard {
                 <h3>🔑 ${this.t('permissions')}</h3>
                 <div style="background:#f0f4ff; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
                     <button class="btn-primary" onclick="dashboard.showCandidateDefaultPermissions()" style="background:#764ba2;">${this.t('manage_candidate_default_perms')}</button>
+                    <button class="btn-primary" onclick="dashboard.showFieldVisibilityDefaults()" style="background:#059669; margin-right:0.5rem;">👁️ ברירת מחדל נראות שדות</button>
                 </div>` : ''}
 
                 <h3>${this.t('system_info')}</h3>
@@ -1417,6 +1561,78 @@ class Dashboard {
                 : `<span style="color:#ef4444;">❌ ${d.message}</span>`;
         } catch (e) {
             result.innerHTML = `<span style="color:red;">❌ ${e.message}</span>`;
+        }
+    }
+
+    async showFieldVisibilityDefaults() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const catalog = this.getFieldVisibilityCatalog();
+
+        try {
+            const resp = await fetch('/api/field-visibility/defaults', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!resp.ok) throw new Error('שגיאה בטעינה');
+            const data = await resp.json();
+            const defaults = data.defaults || {};
+
+            const rows = catalog.map(f => {
+                const val = defaults[f.key] || 'private';
+                return `
+                <tr>
+                    <td style="padding: 0.5rem;">${f.label}</td>
+                    <td style="padding: 0.5rem;">
+                        <select name="dfv_${f.key}" data-field="${f.key}" style="padding: 0.4rem; border-radius: 4px; border: 1px solid #ccc;">
+                            <option value="public" ${val === 'public' ? 'selected' : ''}>🟢 ציבורי</option>
+                            <option value="private" ${val === 'private' ? 'selected' : ''}>🔒 פרטי</option>
+                            <option value="medical" ${val === 'medical' ? 'selected' : ''}>🏥 רפואי</option>
+                        </select>
+                    </td>
+                </tr>`;
+            }).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>👁️ ברירת מחדל — נראות שדות פרופיל</h2>
+                    <p style="color: #555; margin-bottom: 1rem; background: #f0fdf4; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #059669;">
+                        הגדרות אלו חלות על כל המועמדים שלא הוגדרה להם נראות מותאמת אישית.
+                        🟢 ציבורי = נראה לכל בעלי הרשאת פרופיל ציבורי | 🔒 פרטי = רק בעלי הרשאת פרופיל פרטי | 🏥 רפואי = רק בעלי הרשאת צפייה רפואית
+                    </p>
+                    <form id="defaultFvForm">
+                        <table style="width: 100%; border-collapse: collapse; background: #f9fafb; border-radius: 5px;">
+                            <thead><tr style="background: #e5e7eb;">
+                                <th style="padding: 0.5rem; text-align: right;">שדה</th>
+                                <th style="padding: 0.5rem; text-align: right;">נראות ברירת מחדל</th>
+                            </tr></thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                        <div style="margin-top: 1rem;">
+                            <button type="submit" class="btn-primary">💾 שמור ברירת מחדל</button>
+                            <button type="button" class="btn-secondary" onclick="dashboard.showSettingsView()">ביטול</button>
+                        </div>
+                    </form>
+                    <div id="dfvMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('defaultFvForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const selects = document.querySelectorAll('#defaultFvForm select[data-field]');
+                const newDefaults = {};
+                selects.forEach(sel => { newDefaults[sel.dataset.field] = sel.value; });
+                try {
+                    const saveResp = await fetch('/api/field-visibility/defaults', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                        body: JSON.stringify({ defaults: newDefaults })
+                    });
+                    if (!saveResp.ok) throw new Error((await saveResp.json()).error || 'שגיאה');
+                    this.showMessage('ברירת מחדל נראות שדות נשמרה!', 'success', 'dfvMessage');
+                } catch (err) { this.showMessage(err.message, 'error', 'dfvMessage'); }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
         }
     }
 
@@ -1736,6 +1952,8 @@ class Dashboard {
                     ${canEdit ? `<button class="btn-primary" onclick="dashboard.showEditCandidateForm('${candidateId}')" style="margin-left: 0.5rem;">${this.t('cand_edit')}</button>` : ''}
                     <button class="btn-primary" onclick="dashboard.showRelativesManager('${candidateId}')" style="margin-left: 0.5rem; background: #0ea5e9;">${this.t('cand_relatives')}</button>
                     ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showCandidatePermissionsOverride('${candidateId}')" style="margin-left: 0.5rem; background: #764ba2;">${this.t('cand_custom_perms')}</button>` : ''}
+                    ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showFieldVisibilityOverride('${candidateId}')" style="margin-left: 0.5rem; background: #059669;">👁️ נראות שדות</button>` : ''}
+                    ${auth.hasPermission('upload_files') ? `<button class="btn-primary" onclick="dashboard.showCandidateFiles('${candidateId}')" style="margin-left: 0.5rem; background: #2563eb;">📎 קבצים ותמונות</button>` : ''}
                     <button class="btn-secondary" onclick="dashboard.showCandidatesView()">${this.t('btn_back')}</button>
                 </div>
             `;
@@ -2000,6 +2218,280 @@ class Dashboard {
         } catch (error) {
             this.showMessage(error.message, 'error', 'overrideMessage');
         }
+    }
+
+    getFieldVisibilityCatalog() {
+        return [
+            { key: 'personalDetails.firstName', label: 'שם פרטי' },
+            { key: 'personalDetails.lastName', label: 'שם משפחה' },
+            { key: 'personalDetails.phone', label: 'טלפון' },
+            { key: 'personalDetails.cellPhone', label: 'פלאפון' },
+            { key: 'personalDetails.email', label: 'דוא"ל' },
+            { key: 'personalDetails.birthDate', label: 'תאריך לידה' },
+            { key: 'personalDetails.fatherName', label: 'שם האב' },
+            { key: 'personalDetails.motherName', label: 'שם האם' },
+            { key: 'personalDetails.motherMaidenName', label: 'שם נעורים האם' },
+            { key: 'personalDetails.idNumber', label: 'ת.ז./מספר זיהוי' },
+            { key: 'personalDetails.idType', label: 'סוג זיהוי' },
+            { key: 'personalDetails.address', label: 'כתובת' },
+            { key: 'personalDetails.city', label: 'עיר' },
+            { key: 'personalDetails.country', label: 'מדינה' },
+            { key: 'personalDetails.floor', label: 'קומה' },
+            { key: 'personalDetails.entrance', label: 'כניסה' },
+            { key: 'personalDetails.apartment', label: 'דירה' },
+            { key: 'personalDetails.zipCode', label: 'מיקוד' },
+            { key: 'personalDetails.notes', label: 'הערות' },
+        ];
+    }
+
+    async showCandidateFiles(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const isMainAdmin = auth.getUser().userType === 'main_admin';
+        const canManage = auth.hasPermission('manage_file_permissions');
+
+        try {
+            const [cResp, fResp] = await Promise.all([
+                fetch(`/api/candidates/${candidateId}`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } }),
+                fetch(`/api/candidates/${candidateId}/files`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })
+            ]);
+            const c = await cResp.json();
+            const files = await fResp.json();
+            const cName = `${(c.personalDetails || {}).firstName || ''} ${(c.personalDetails || {}).lastName || ''}`.trim();
+
+            const photos = files.filter(f => f.type === 'photo');
+            const documents = files.filter(f => f.type === 'document');
+            const medical = files.filter(f => f.type === 'medical');
+
+            const visLabel = (v) => {
+                const l = (v || {}).level || 'private';
+                return l === 'public' ? '🟢 ציבורי' : l === 'medical' ? '🏥 רפואי' : '🔒 פרטי';
+            };
+            const sizeLabel = (s) => s < 1024 ? s + 'B' : s < 1048576 ? (s/1024).toFixed(1) + 'KB' : (s/1048576).toFixed(1) + 'MB';
+
+            const renderFileList = (fileList, title, icon) => {
+                if (!fileList.length) return `<p style="color: #888;">${icon} אין ${title}</p>`;
+                return `<h4>${icon} ${title} (${fileList.length})</h4>` + fileList.map(f => `
+                    <div style="display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem; background: #f9fafb; border-radius: 5px; margin-bottom: 0.5rem;">
+                        ${f.mimeType?.startsWith('image/') ? `<img src="/api/files/${f.fileId}?token=${auth.getToken()}" style="width:60px; height:60px; object-fit:cover; border-radius:4px;" onerror="this.style.display='none'">` : `<div style="width:60px; height:60px; background:#e5e7eb; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:1.5rem;">📄</div>`}
+                        <div style="flex:1;">
+                            <div><strong>${f.originalName || f.filename}</strong></div>
+                            <div style="font-size:0.8rem; color:#888;">${sizeLabel(f.size)} | ${visLabel(f.visibility)} | ${new Date(f.uploadedAt).toLocaleDateString('he-IL')}</div>
+                        </div>
+                        <div style="display:flex; gap:0.3rem;">
+                            <a href="/api/files/${f.fileId}?token=${auth.getToken()}" target="_blank" class="btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.8rem;">👁️ צפייה</a>
+                            ${canManage ? `<button class="btn-secondary" onclick="dashboard.editFileVisibility('${f.fileId}', '${candidateId}')" style="padding:0.3rem 0.6rem; font-size:0.8rem;">⚙️</button>` : ''}
+                            ${canManage ? `<button class="btn-secondary" onclick="dashboard.deleteFile('${f.fileId}', '${candidateId}')" style="padding:0.3rem 0.6rem; font-size:0.8rem; background:#ef4444; color:white;">🗑️</button>` : ''}
+                        </div>
+                    </div>
+                `).join('');
+            };
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>📎 קבצים ותמונות — ${cName}</h2>
+
+                    ${auth.hasPermission('upload_files') ? `
+                    <div style="background: #f0f4ff; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem; border: 2px dashed #667eea;">
+                        <h4>📤 העלאת קובץ חדש</h4>
+                        <form id="uploadForm" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end;">
+                            <div>
+                                <label style="font-size:0.85rem;">קובץ</label>
+                                <input type="file" id="fileInput" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.rtf" required style="padding:0.4rem;">
+                            </div>
+                            <div>
+                                <label style="font-size:0.85rem;">סוג</label>
+                                <select id="fileType" style="padding:0.4rem;">
+                                    <option value="photo">📷 תמונה</option>
+                                    <option value="document">📄 מסמך</option>
+                                    <option value="medical">🏥 רפואי</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label style="font-size:0.85rem;">נראות</label>
+                                <select id="fileVisibility" style="padding:0.4rem;">
+                                    <option value="public">🟢 ציבורי</option>
+                                    <option value="private" selected>🔒 פרטי</option>
+                                    <option value="medical">🏥 רפואי</option>
+                                </select>
+                            </div>
+                            <button type="submit" class="btn-primary" style="padding:0.5rem 1rem;">📤 העלה</button>
+                        </form>
+                        <div id="uploadMessage" style="margin-top:0.5rem;"></div>
+                        <div id="uploadProgress" style="display:none; margin-top:0.5rem;">
+                            <div style="background:#e5e7eb; border-radius:5px; overflow:hidden; height:6px;">
+                                <div id="uploadBar" style="background:#667eea; height:100%; width:0%; transition:width 0.3s;"></div>
+                            </div>
+                        </div>
+                    </div>` : ''}
+
+                    <div style="margin-bottom: 1.5rem;">${renderFileList(photos, 'תמונות', '📷')}</div>
+                    <div style="margin-bottom: 1.5rem;">${renderFileList(documents, 'מסמכים', '📄')}</div>
+                    <div style="margin-bottom: 1.5rem;">${renderFileList(medical, 'מסמכים רפואיים', '🏥')}</div>
+
+                    <button class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')">חזרה לפרופיל</button>
+                </div>
+            `;
+
+            const uploadForm = document.getElementById('uploadForm');
+            if (uploadForm) {
+                uploadForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const fileInput = document.getElementById('fileInput');
+                    if (!fileInput.files.length) return;
+
+                    const formData = new FormData();
+                    formData.append('file', fileInput.files[0]);
+                    formData.append('type', document.getElementById('fileType').value);
+                    formData.append('visibilityLevel', document.getElementById('fileVisibility').value);
+
+                    const progress = document.getElementById('uploadProgress');
+                    progress.style.display = 'block';
+                    document.getElementById('uploadBar').style.width = '50%';
+
+                    try {
+                        const resp = await fetch(`/api/candidates/${candidateId}/files`, {
+                            method: 'POST',
+                            headers: { 'Authorization': `Bearer ${auth.getToken()}` },
+                            body: formData
+                        });
+                        document.getElementById('uploadBar').style.width = '100%';
+                        if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
+                        this.showMessage('קובץ הועלה בהצלחה!', 'success', 'uploadMessage');
+                        setTimeout(() => this.showCandidateFiles(candidateId), 1000);
+                    } catch (err) {
+                        this.showMessage(err.message, 'error', 'uploadMessage');
+                        progress.style.display = 'none';
+                    }
+                });
+            }
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async deleteFile(fileId, candidateId) {
+        if (!confirm('למחוק את הקובץ?')) return;
+        try {
+            const resp = await fetch(`/api/files/${fileId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
+            this.showCandidateFiles(candidateId);
+        } catch (err) { alert(err.message); }
+    }
+
+    async editFileVisibility(fileId, candidateId) {
+        const newLevel = prompt('הזן רמת נראות (public / private / medical):', 'private');
+        if (!newLevel || !['public', 'private', 'medical'].includes(newLevel)) return;
+        try {
+            const resp = await fetch(`/api/files/${fileId}/visibility`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ level: newLevel })
+            });
+            if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
+            this.showCandidateFiles(candidateId);
+        } catch (err) { alert(err.message); }
+    }
+
+    async showFieldVisibilityOverride(candidateId) {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        const catalog = this.getFieldVisibilityCatalog();
+
+        try {
+            const response = await fetch(`/api/candidates/${candidateId}/field-visibility`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!response.ok) throw new Error('שגיאה בטעינת נראות שדות');
+            const data = await response.json();
+            const resolved = data.resolved || {};
+            const overrides = data.overrides || {};
+            const usesDefaults = data.usesDefaults;
+
+            const cResp = await fetch(`/api/candidates/${candidateId}`, {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            const c = await cResp.json();
+            const cName = `${(c.personalDetails || {}).firstName || ''} ${(c.personalDetails || {}).lastName || ''}`.trim();
+
+            const rows = catalog.map(f => {
+                const val = resolved[f.key] || 'private';
+                const isOverridden = overrides && f.key in overrides;
+                return `
+                <tr style="${isOverridden ? 'background: #fef3c7;' : ''}">
+                    <td style="padding: 0.5rem;">${f.label}</td>
+                    <td style="padding: 0.5rem;">
+                        <select name="fv_${f.key}" data-field="${f.key}" style="padding: 0.4rem; border-radius: 4px; border: 1px solid #ccc;">
+                            <option value="public" ${val === 'public' ? 'selected' : ''}>🟢 ציבורי</option>
+                            <option value="private" ${val === 'private' ? 'selected' : ''}>🔒 פרטי</option>
+                            <option value="medical" ${val === 'medical' ? 'selected' : ''}>🏥 רפואי</option>
+                        </select>
+                    </td>
+                    <td style="padding: 0.5rem; color: #888; font-size: 0.85rem;">${isOverridden ? 'מותאם' : 'ברירת מחדל'}</td>
+                </tr>`;
+            }).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>👁️ נראות שדות — ${cName}</h2>
+                    <p style="color: #555; margin-bottom: 1rem; background: #f0fdf4; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #059669;">
+                        מצב נוכחי: <strong>${usesDefaults ? 'ברירת מחדל' : 'מותאם אישית'}</strong>.
+                        🟢 ציבורי = נראה לכל בעל הרשאת צפייה בפרופיל ציבורי | 🔒 פרטי = רק בעלי הרשאת פרופיל פרטי | 🏥 רפואי = רק בעלי הרשאת צפייה רפואית
+                    </p>
+                    <form id="fieldVisForm">
+                        <table style="width: 100%; border-collapse: collapse; background: #f9fafb; border-radius: 5px;">
+                            <thead><tr style="background: #e5e7eb;">
+                                <th style="padding: 0.5rem; text-align: right;">שדה</th>
+                                <th style="padding: 0.5rem; text-align: right;">נראות</th>
+                                <th style="padding: 0.5rem; text-align: right;">מצב</th>
+                            </tr></thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                        <div style="margin-top: 1rem;">
+                            <button type="submit" class="btn-primary">💾 שמור נראות מותאמת</button>
+                            ${!usesDefaults ? `<button type="button" class="btn-secondary" onclick="dashboard.resetFieldVisibility('${candidateId}')" style="margin-right: 0.5rem; background:#f59e0b; color:#fff;">↩️ חזרה לברירת מחדל</button>` : ''}
+                            <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')">ביטול</button>
+                        </div>
+                    </form>
+                    <div id="fvMessage"></div>
+                </div>
+            `;
+
+            document.getElementById('fieldVisForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const selects = document.querySelectorAll('#fieldVisForm select[data-field]');
+                const visibility = {};
+                selects.forEach(sel => { visibility[sel.dataset.field] = sel.value; });
+                try {
+                    const saveResp = await fetch(`/api/candidates/${candidateId}/field-visibility`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                        body: JSON.stringify({ fieldVisibility: visibility })
+                    });
+                    if (!saveResp.ok) throw new Error((await saveResp.json()).error || 'שגיאה');
+                    this.showMessage('נראות שדות נשמרה!', 'success', 'fvMessage');
+                    setTimeout(() => this.showCandidateProfile(candidateId), 1500);
+                } catch (err) { this.showMessage(err.message, 'error', 'fvMessage'); }
+            });
+        } catch (error) {
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
+        }
+    }
+
+    async resetFieldVisibility(candidateId) {
+        try {
+            const resp = await fetch(`/api/candidates/${candidateId}/field-visibility`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ fieldVisibility: null })
+            });
+            if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
+            this.showMessage('נראות השדות אופסה לברירת המחדל', 'success', 'fvMessage');
+            setTimeout(() => this.showCandidateProfile(candidateId), 1500);
+        } catch (err) { this.showMessage(err.message, 'error', 'fvMessage'); }
     }
 
     async showRelativesManager(candidateId) {
@@ -2616,6 +3108,118 @@ class Dashboard {
         }
     }
 
+    async showMyCandidateProfile() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען פרופיל...</p>';
+        try {
+            const resp = await fetch('/api/candidates/me', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!resp.ok) {
+                const err = await resp.json();
+                if (resp.status === 404) {
+                    contentContainer.innerHTML = `
+                        <div class="card">
+                            <h2>👤 הפרופיל שלי</h2>
+                            <p style="color:#888;">פרופיל מועמד עדיין לא נוצר עבורך במערכת. פנה למנהל.</p>
+                        </div>`;
+                } else {
+                    throw new Error(err.error || 'שגיאה');
+                }
+                return;
+            }
+            const c = await resp.json();
+            const d = c.personalDetails || {};
+            const hasQ = !!(c.questionnaire && c.questionnaire.completedAt);
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>👤 הפרופיל שלי</h2>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
+                        <p><strong>שם:</strong> ${d.firstName || ''} ${d.lastName || ''}</p>
+                        <p><strong>טלפון:</strong> ${d.phone || '-'}</p>
+                        <p><strong>פלאפון:</strong> ${d.cellPhone || '-'}</p>
+                        <p><strong>אימייל:</strong> ${d.email || '-'}</p>
+                        <p><strong>תאריך לידה:</strong> ${d.birthDate || '-'}</p>
+                        <p><strong>עיר:</strong> ${d.city || '-'}</p>
+                    </div>
+                    <div style="background:${hasQ ? '#d1fae5' : '#fef3c7'}; padding:1rem; border-radius:5px; margin-bottom:1.5rem; border-right:4px solid ${hasQ ? '#10b981' : '#f59e0b'};">
+                        <strong>שאלון:</strong> ${hasQ ? `✅ הושלם ב-${new Date(c.questionnaire.completedAt).toLocaleDateString('he-IL')}` : '⏳ טרם הושלם'}
+                    </div>
+                    <button class="btn-primary" onclick="dashboard.switchView('questionnaire')">📝 לשאלון</button>
+                </div>
+            `;
+        } catch (err) {
+            contentContainer.innerHTML = `<p style="color:red;">❌ ${err.message}</p>`;
+        }
+    }
+
+    showQuestionnaireLink() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `
+            <div class="card">
+                <h2>📝 שאלון</h2>
+                <p style="margin-bottom:1.5rem; color:#555;">מילוי השאלון הוא שלב חשוב בתהליך השידוכים. מומלץ למלא אותו בסביבה שקטה ולהקדיש לו זמן מספיק.</p>
+                <div style="background:#f0f4ff; padding:1.5rem; border-radius:8px; border-right:4px solid #667eea; margin-bottom:1.5rem;">
+                    <p style="margin:0 0 0.5rem;"><strong>⏱️ זמן משוער:</strong> 5-6 שעות</p>
+                    <p style="margin:0 0 0.5rem;"><strong>💾 שמירה אוטומטית:</strong> התשובות נשמרות תוך כדי מילוי</p>
+                    <p style="margin:0;"><strong>↩️ המשך ממקום עצירה:</strong> ניתן לחזור ולהמשיך בכל עת</p>
+                </div>
+                <a href="/questionnaire.html" class="btn-primary" style="display:inline-block; text-decoration:none;">▶️ פתח את השאלון</a>
+            </div>
+        `;
+    }
+
+    async showOffersView() {
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = '<p>📋 טוען הצעות...</p>';
+        try {
+            const resp = await fetch('/api/candidates/me', {
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            if (!resp.ok) {
+                contentContainer.innerHTML = `<div class="card"><h2>💌 הצעות שידוך</h2><p style="color:#888;">פרופיל מועמד לא נמצא. פנה למנהל.</p></div>`;
+                return;
+            }
+            const c = await resp.json();
+            const offers = c.offers || [];
+
+            if (!offers.length) {
+                contentContainer.innerHTML = `
+                    <div class="card">
+                        <h2>💌 הצעות שידוך</h2>
+                        <p style="color:#888; margin-top:1rem;">אין הצעות שידוך כרגע. ברגע שמישהו ימצא עבורך התאמה, ההצעות יופיעו כאן.</p>
+                    </div>`;
+                return;
+            }
+
+            const offerRows = offers.map(o => `
+                <div style="background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:0.75rem; border-right:4px solid ${o.status === 'pending' ? '#f59e0b' : o.status === 'accepted' ? '#10b981' : '#ef4444'};">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <div>
+                            <strong>${o.matchedName || 'הצעה'}</strong>
+                            <span style="margin-right:1rem; color:#888; font-size:0.85rem;">${new Date(o.createdAt).toLocaleDateString('he-IL')}</span>
+                        </div>
+                        <span style="padding:0.3rem 0.75rem; border-radius:20px; font-size:0.85rem;
+                            background:${o.status === 'pending' ? '#fef3c7' : o.status === 'accepted' ? '#d1fae5' : '#fee2e2'};
+                            color:${o.status === 'pending' ? '#92400e' : o.status === 'accepted' ? '#065f46' : '#991b1b'};">
+                            ${o.status === 'pending' ? '⏳ ממתין' : o.status === 'accepted' ? '✅ התקבל' : '❌ סורב'}
+                        </span>
+                    </div>
+                    ${o.notes ? `<p style="margin-top:0.5rem; color:#555; font-size:0.9rem;">${o.notes}</p>` : ''}
+                </div>
+            `).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>💌 הצעות שידוך (${offers.length})</h2>
+                    <div style="margin-top:1rem;">${offerRows}</div>
+                </div>`;
+        } catch (err) {
+            contentContainer.innerHTML = `<p style="color:red;">❌ ${err.message}</p>`;
+        }
+    }
+
     getUserTypeLabel(userType) {
         if (typeof i18n !== 'undefined') {
             const k = 'ut_' + userType;
@@ -2627,7 +3231,9 @@ class Dashboard {
             'admin': 'מנהל',
             'matchmaker': 'שדכן',
             'candidate': 'מועמד',
-            'recommender': 'ממליץ'
+            'recommender': 'ממליץ',
+            'medical_matchmaker': 'שדכן רפואי',
+            'medical_expert': 'מומחה רפואי'
         };
         return labels[userType] || userType;
     }
@@ -2692,14 +3298,17 @@ class Dashboard {
 
             matches.forEach((match, idx) => {
                 const percentage = match.matchPercentage;
-                const statusColor = percentage > 75 ? '#10b981' : percentage > 50 ? '#f59e0b' : '#ef4444';
+                const isForbidden = match.forbiddenMarriage === true;
+                const rowBg = isForbidden ? 'background:#fff0f0;' : '';
+                const statusColor = isForbidden ? '#dc2626' : (percentage > 75 ? '#10b981' : percentage > 50 ? '#f59e0b' : '#ef4444');
                 html += `
-                    <tr>
-                        <td>${match.candidate1Id.substring(0, 8)}...</td>
-                        <td>${match.candidate2Id.substring(0, 8)}...</td>
+                    <tr style="${rowBg}">
+                        <td>${match.candidate1Name || match.candidate1Id.substring(0, 8) + '...'}</td>
+                        <td>${match.candidate2Name || match.candidate2Id.substring(0, 8) + '...'}</td>
                         <td>
                             <div style="background: ${statusColor}; color: white; padding: 0.5rem; border-radius: 5px; text-align: center; font-weight: 600;">
                                 ${percentage}%
+                                ${isForbidden ? '<div style="font-size:0.75rem; margin-top:0.2rem;">⚠️ פסול חיתון</div>' : ''}
                             </div>
                         </td>
                         <td>
@@ -2782,14 +3391,17 @@ class Dashboard {
 
             matches.forEach(match => {
                 const percentage = match.matchPercentage;
-                const statusColor = percentage > 75 ? '#10b981' : percentage > 50 ? '#f59e0b' : '#ef4444';
+                const isForbidden = match.forbiddenMarriage === true;
+                const rowBg = isForbidden ? 'background:#fff0f0;' : '';
+                const statusColor = isForbidden ? '#dc2626' : (percentage > 75 ? '#10b981' : percentage > 50 ? '#f59e0b' : '#ef4444');
                 html += `
-                    <tr>
-                        <td>${match.candidateId.substring(0, 8)}...</td>
+                    <tr style="${rowBg}">
+                        <td>${match.candidateName || match.candidateId.substring(0, 8) + '...'}</td>
                         <td>${match.status}</td>
                         <td>
                             <div style="background: ${statusColor}; color: white; padding: 0.5rem; border-radius: 5px; text-align: center; font-weight: 600;">
                                 ${percentage}%
+                                ${isForbidden ? '<div style="font-size:0.75rem; margin-top:0.2rem;">⚠️ פסול חיתון</div>' : ''}
                             </div>
                         </td>
                         <td>

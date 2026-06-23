@@ -1,0 +1,24 @@
+# Python
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# SQLite (transient files — db is rebuilt from JSON on first run)
+**/*.db
+**/*.db-wal
+**/*.db-shm
+
+# User-uploaded files
+**/data/uploads/
+
+# Local agent / editor config
+.claude/
+
+# Nested clone (separate repo — not part of this project)
+Matchmaking-progrem/
+
+# OS
+Thumbs.db
+.DS_Store

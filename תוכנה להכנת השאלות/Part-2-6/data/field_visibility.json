@@ -1,0 +1,23 @@
+{
+  "default": {
+    "personalDetails.firstName": "public",
+    "personalDetails.lastName": "public",
+    "personalDetails.phone": "public",
+    "personalDetails.cellPhone": "private",
+    "personalDetails.email": "private",
+    "personalDetails.birthDate": "public",
+    "personalDetails.fatherName": "public",
+    "personalDetails.motherName": "private",
+    "personalDetails.motherMaidenName": "private",
+    "personalDetails.idNumber": "private",
+    "personalDetails.idType": "private",
+    "personalDetails.address": "private",
+    "personalDetails.city": "public",
+    "personalDetails.country": "public",
+    "personalDetails.floor": "private",
+    "personalDetails.entrance": "private",
+    "personalDetails.apartment": "private",
+    "personalDetails.zipCode": "private",
+    "personalDetails.notes": "private"
+  }
+}

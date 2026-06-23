@@ -2,7 +2,7 @@
   {
     "userId": "550e8400-e29b-41d4-a716-446655440000",
     "username": "AHARON",
-    "passwordHash": "scrypt:32768:8:1$gomMJgfXh4I2YcgN$9c1baa286733e4eb7585bf33fedb40a26c0e614ad72e3164c3ef358d09587f482d976af9ee37dc94710b6442bf3ea9644a9fb8751eb5bc1980646f092bb3a762",
+    "passwordHash": "scrypt:32768:8:1$B3RwM65StMvptaA4$bb9378ac89ed2f43bc887b0c7e2e37c8dbe216b0e2b26da876bb343b275030da2e9b8d3b5ef23c22435042228ff1a46f7e5c7f523ff5aa151e80fab82dfe997d",
     "email": "7960081a@gmail.com",
     "userType": "main_admin",
     "permissions": [
@@ -30,7 +30,12 @@
       "approve_user_info",
       "search_relatives",
       "mark_forbidden_marriage",
-      "unmark_forbidden_marriage"
+      "unmark_forbidden_marriage",
+      "view_public_profile",
+      "view_private_profile",
+      "view_medical_data",
+      "upload_files",
+      "manage_file_permissions"
     ],
     "profile": {
       "firstName": "אהרן",
@@ -39,7 +44,7 @@
     },
     "status": "active",
     "createdAt": "2026-06-18T12:00:00Z",
-    "lastLogin": "2026-06-21T12:13:12.070485",
+    "lastLogin": "2026-06-23T15:06:04.716709",
     "language": "he"
   },
   {
@@ -54,7 +59,9 @@
       "edit_user_info",
       "approve_user_info",
       "add_categories",
+      "approve_categories",
       "add_question",
+      "approve_question",
       "add_candidate",
       "approve_candidate_status",
       "change_candidate_status",
@@ -68,7 +75,15 @@
       "view_candidate_answers",
       "request_private_match",
       "request_group_match",
-      "send_offers"
+      "send_offers",
+      "search_relatives",
+      "mark_forbidden_marriage",
+      "unmark_forbidden_marriage",
+      "view_public_profile",
+      "view_private_profile",
+      "view_medical_data",
+      "upload_files",
+      "manage_file_permissions"
     ],
     "profile": {
       "firstName": "David",
@@ -77,6 +92,84 @@
     },
     "status": "active",
     "createdAt": "2026-06-18T16:06:30.071724",
+    "lastLogin": null
+  },
+  {
+    "userId": "e1366f1c-b69f-4200-bc87-82af845c8893",
+    "username": "TestDoc1",
+    "passwordHash": "scrypt:32768:8:1$zIEdZ5mu4IewtcU6$930b500adb8b948018b6e7134aebb0532600a5bec00e488b7c83f0b81848d4f49b6cc0e0eeb976d62fd41f4f1bfae69ec0afe38dad5d945730560a0b28da6cad",
+    "email": "test@test.com",
+    "userType": "medical_matchmaker",
+    "permissions": [
+      "add_candidate",
+      "change_candidate_status",
+      "add_note",
+      "add_recommendation",
+      "request_private_match",
+      "request_group_match",
+      "view_candidate_answers",
+      "send_offers",
+      "view_medical_data",
+      "view_private_profile",
+      "view_public_profile",
+      "upload_files"
+    ],
+    "profile": {
+      "firstName": "",
+      "lastName": "",
+      "phone": ""
+    },
+    "status": "active",
+    "mustChangePassword": false,
+    "createdAt": "2026-06-21T22:13:53.553842",
+    "lastLogin": "2026-06-21T22:14:12.688884"
+  },
+  {
+    "userId": "3de4bd44-4fb2-47ab-8f60-687a295e74d7",
+    "username": "YZLevy",
+    "passwordHash": "scrypt:32768:8:1$7dIGWiFD4qiHUCei$dced1dd5b251b90c0ea9f7a7896aa9cf534c7fd4f330ef1980ba34fc71d402dd916931c374ccb47fe86d3366897c77c29bfa8228ce09ad747d340aa078cab102",
+    "email": "yzlevy178@gmail.com",
+    "userType": "admin",
+    "permissions": [
+      "create_user",
+      "change_password",
+      "add_categories",
+      "approve_categories",
+      "add_question",
+      "approve_question",
+      "add_candidate",
+      "approve_candidate_status",
+      "change_candidate_status",
+      "add_recommendation",
+      "approve_recommendation",
+      "add_note",
+      "approve_note",
+      "view_action_history",
+      "view_other_users_notes",
+      "approve_note_to_candidate",
+      "request_private_match",
+      "request_group_match",
+      "view_candidate_answers",
+      "send_offers",
+      "edit_user_info",
+      "approve_user_info",
+      "search_relatives",
+      "mark_forbidden_marriage",
+      "unmark_forbidden_marriage",
+      "view_public_profile",
+      "view_private_profile",
+      "view_medical_data",
+      "upload_files",
+      "manage_file_permissions"
+    ],
+    "profile": {
+      "firstName": "",
+      "lastName": "",
+      "phone": ""
+    },
+    "status": "active",
+    "mustChangePassword": false,
+    "createdAt": "2026-06-22T07:51:05.372788",
     "lastLogin": null
   }
 ]

@@ -7,6 +7,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
 import jwt
 import json
 import os
@@ -24,7 +25,7 @@ app = Flask(__name__, static_folder='public', static_url_path='/')
 CORS(app)
 
 # Configuration
-JWT_SECRET = 'shiduchim_system_secret_key_2026_very_secure_change_in_production'
+JWT_SECRET = os.environ.get('JWT_SECRET', 'shiduchim_system_secret_key_2026_very_secure_change_in_production')
 JWT_ALGORITHM = 'HS256'
 DATA_DIR = 'data'
 USERS_FILE = os.path.join(DATA_DIR, 'users.json')
@@ -32,22 +33,25 @@ USERS_FILE = os.path.join(DATA_DIR, 'users.json')
 # Ensure data directory exists
 os.makedirs(DATA_DIR, exist_ok=True)
 
+# ==================== SQLITE PERSISTENCE (replaces JSON files) ====================
+from db import (
+    load_users, save_users,
+    load_questions, save_questions,
+    load_categories, save_categories,
+    load_candidates, save_candidates,
+    load_matches, save_matches,
+    load_candidate_default_permissions, save_candidate_default_permissions,
+    load_field_visibility_defaults, save_field_visibility_defaults,
+    load_uploads_meta, save_uploads_meta,
+    migrate_json_to_db
+)
+
+# Run migration on every startup (safe to call repeatedly — skips already-imported keys)
+migrate_json_to_db()
+
 # ==================== DATA MANAGEMENT ====================
 
-def load_users():
-    """Load users from JSON file"""
-    if os.path.exists(USERS_FILE):
-        try:
-            with open(USERS_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return []
-    return []
-
-def save_users(users):
-    """Save users to JSON file"""
-    with open(USERS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(users, f, ensure_ascii=False, indent=2)
+# load_users / save_users imported from db.py
 
 def initialize_default_users():
     """Initialize system with default admin user"""
@@ -66,7 +70,9 @@ def initialize_default_users():
                 'add_note', 'approve_note', 'view_action_history', 'view_other_users_notes',
                 'approve_note_to_candidate', 'request_private_match', 'request_group_match',
                 'view_candidate_answers', 'send_offers', 'edit_user_info', 'approve_user_info',
-                'search_relatives', 'mark_forbidden_marriage', 'unmark_forbidden_marriage'
+                'search_relatives', 'mark_forbidden_marriage', 'unmark_forbidden_marriage',
+                'view_public_profile', 'view_private_profile', 'view_medical_data',
+                'upload_files', 'manage_file_permissions'
             ],
             'profile': {
                 'firstName': 'אהרן',
@@ -90,22 +96,35 @@ def get_default_permissions_by_user_type(user_type):
             'change_candidate_status', 'add_recommendation', 'approve_recommendation',
             'add_note', 'approve_note', 'view_action_history', 'view_other_users_notes',
             'approve_note_to_candidate', 'request_private_match', 'request_group_match',
-            'view_candidate_answers', 'send_offers', 'edit_user_info', 'approve_user_info'
+            'view_candidate_answers', 'send_offers', 'edit_user_info', 'approve_user_info',
+            'view_public_profile', 'view_private_profile', 'view_medical_data',
+            'upload_files', 'manage_file_permissions'
         ],
         'admin': [
             'add_categories', 'add_question', 'add_candidate', 'change_candidate_status',
             'add_note', 'add_recommendation', 'view_action_history', 'request_group_match',
-            'view_candidate_answers', 'edit_user_info'
+            'view_candidate_answers', 'edit_user_info',
+            'view_public_profile', 'view_private_profile', 'upload_files'
         ],
         'matchmaker': [
             'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
-            'request_private_match', 'request_group_match', 'view_candidate_answers', 'send_offers'
+            'request_private_match', 'request_group_match', 'view_candidate_answers', 'send_offers',
+            'view_public_profile'
         ],
         'candidate': [
             'edit_user_info', 'view_candidate_answers'
         ],
         'recommender': [
             'add_recommendation'
+        ],
+        'medical_matchmaker': [
+            'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
+            'request_private_match', 'request_group_match', 'view_candidate_answers',
+            'send_offers', 'view_medical_data', 'view_private_profile', 'view_public_profile',
+            'upload_files'
+        ],
+        'medical_expert': [
+            'view_medical_data', 'view_public_profile', 'add_note'
         ]
     }
     return permissions.get(user_type, [])
@@ -113,17 +132,20 @@ def get_default_permissions_by_user_type(user_type):
 # ==================== MIDDLEWARE ====================
 
 def verify_token(request):
-    """Verify JWT token from request headers"""
+    """Verify JWT token from request headers or query param"""
     try:
         auth_header = request.headers.get('Authorization')
-        if not auth_header:
-            return None
+        token = None
+        if auth_header:
+            parts = auth_header.split()
+            if len(parts) == 2 and parts[0].lower() == 'bearer':
+                token = parts[1]
 
-        parts = auth_header.split()
-        if len(parts) != 2 or parts[0].lower() != 'bearer':
-            return None
+        if not token:
+            token = request.args.get('token')
 
-        token = parts[1]
+        if not token:
+            return None
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         return payload
     except:
@@ -210,7 +232,8 @@ def login():
                 'userType': user['userType'],
                 'profile': user['profile'],
                 'permissions': user['permissions'],
-                'language': user.get('language', 'he')
+                'language': user.get('language', 'he'),
+                'mustChangePassword': user.get('mustChangePassword', False)
             }
         })
     except Exception as e:
@@ -261,8 +284,17 @@ def change_password():
         if not old_password or not new_password:
             return jsonify({'error': 'סיסמא ישנה וחדשה נדרושות'}), 400
 
-        if len(new_password) < 6:
-            return jsonify({'error': 'סיסמא חדשה חייבת להיות לפחות 6 תווים'}), 400
+        import re as re_mod
+        if len(new_password) < 8:
+            return jsonify({'error': 'סיסמא חייבת להיות לפחות 8 תווים'}), 400
+        if not re_mod.search(r'[a-z]', new_password):
+            return jsonify({'error': 'סיסמא חייבת לכלול אות קטנה באנגלית'}), 400
+        if not re_mod.search(r'[A-Z]', new_password):
+            return jsonify({'error': 'סיסמא חייבת לכלול אות גדולה באנגלית'}), 400
+        if not re_mod.search(r'[0-9]', new_password):
+            return jsonify({'error': 'סיסמא חייבת לכלול מספר'}), 400
+        if not re_mod.search(r'[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]', new_password):
+            return jsonify({'error': 'סיסמא חייבת לכלול סימן מיוחד (לדוגמא: @, #, !, $)'}), 400
 
         users = load_users()
         user = next((u for u in users if u['userId'] == payload['userId']), None)
@@ -274,8 +306,9 @@ def change_password():
         if not check_password_hash(user['passwordHash'], old_password):
             return jsonify({'error': 'סיסמא ישנה שגויה'}), 401
 
-        # Update password
+        # Update password and clear forced change flag
         user['passwordHash'] = generate_password_hash(new_password)
+        user['mustChangePassword'] = False
         save_users(users)
 
         print(f'✅ Password changed for user {user["username"]}')
@@ -302,17 +335,23 @@ def create_user():
 
         data = request.get_json()
         username = data.get('username', '').strip()
-        password = data.get('password', '')
+        id_number = data.get('idNumber', '').strip()
         email = data.get('email', '')
         user_type = data.get('userType', '')
         profile = data.get('profile', {})
 
-        if not username or not password or not email or not user_type:
+        if not username or not id_number or not email or not user_type:
             return jsonify({'error': 'שדות נדרושים חסרים'}), 400
 
+        import re
+        if not re.match(r'^[A-Za-z][A-Za-z0-9]{2,}$', username):
+            return jsonify({'error': 'שם משתמש חייב להיות באותיות אנגליות (ומספרים), לפחות 3 תווים, ולהתחיל באות'}), 400
+
         users = load_users()
-        if any(u['username'] == username for u in users):
+        if any(u['username'].upper() == username.upper() for u in users):
             return jsonify({'error': 'שם משתמש כבר קיים'}), 400
+
+        password = id_number
 
         new_user = {
             'userId': str(uuid4()),
@@ -323,6 +362,7 @@ def create_user():
             'permissions': get_default_permissions_by_user_type(user_type),
             'profile': profile or {'firstName': '', 'lastName': '', 'phone': ''},
             'status': 'active',
+            'mustChangePassword': True,
             'createdAt': datetime.now().isoformat(),
             'lastLogin': None
         }
@@ -332,16 +372,33 @@ def create_user():
 
         return jsonify({
             'success': True,
-            'message': 'משתמש נוצר בהצלחה',
+            'message': f'משתמש נוצר בהצלחה. הסיסמא הראשונית היא מספר הזיהוי: {id_number}',
             'user': {
                 'userId': new_user['userId'],
                 'username': new_user['username'],
                 'userType': new_user['userType']
-            }
+            },
+            'initialPassword': id_number
         }), 201
     except Exception as e:
         print(f'Create user error: {e}')
         return jsonify({'error': 'שגיאה ביצירת משתמש'}), 500
+
+@app.route('/api/users/check-username', methods=['POST'])
+def check_username():
+    try:
+        data = request.get_json() or {}
+        username = data.get('username', '').strip()
+        if not username:
+            return jsonify({'available': False, 'error': 'שם משתמש ריק'}), 400
+        import re
+        if not re.match(r'^[A-Za-z][A-Za-z0-9]{2,}$', username):
+            return jsonify({'available': False, 'error': 'שם משתמש חייב להיות באותיות אנגליות (ומספרים), לפחות 3 תווים, ולהתחיל באות'})
+        users = load_users()
+        taken = any(u['username'].upper() == username.upper() for u in users)
+        return jsonify({'available': not taken, 'username': username})
+    except Exception as e:
+        return jsonify({'available': False, 'error': str(e)}), 500
 
 @app.route('/api/users', methods=['GET'])
 def get_users():
@@ -501,35 +558,7 @@ def update_user_permissions(user_id):
 QUESTIONS_FILE = os.path.join(DATA_DIR, 'questions.json')
 CATEGORIES_FILE = os.path.join(DATA_DIR, 'categories.json')
 
-def load_questions():
-    """Load questions from JSON file"""
-    if os.path.exists(QUESTIONS_FILE):
-        try:
-            with open(QUESTIONS_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return []
-    return []
-
-def save_questions(questions):
-    """Save questions to JSON file"""
-    with open(QUESTIONS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(questions, f, ensure_ascii=False, indent=2)
-
-def load_categories():
-    """Load categories from JSON file"""
-    if os.path.exists(CATEGORIES_FILE):
-        try:
-            with open(CATEGORIES_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return []
-    return []
-
-def save_categories(categories):
-    """Save categories to JSON file"""
-    with open(CATEGORIES_FILE, 'w', encoding='utf-8') as f:
-        json.dump(categories, f, ensure_ascii=False, indent=2)
+# load_questions / save_questions / load_categories / save_categories imported from db.py
 
 @app.route('/api/categories', methods=['GET'])
 def get_categories():
@@ -838,35 +867,9 @@ DEFAULT_CANDIDATE_PERMISSIONS = [
     'respond_to_offers',
 ]
 
-def load_candidate_default_permissions():
-    """Load the global default permission set for candidates"""
-    if os.path.exists(CANDIDATE_PERMS_FILE):
-        try:
-            with open(CANDIDATE_PERMS_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f).get('default', list(DEFAULT_CANDIDATE_PERMISSIONS))
-        except:
-            return list(DEFAULT_CANDIDATE_PERMISSIONS)
-    return list(DEFAULT_CANDIDATE_PERMISSIONS)
+# load_candidate_default_permissions / save_candidate_default_permissions imported from db.py
 
-def save_candidate_default_permissions(perms):
-    """Persist the global default permission set for candidates"""
-    with open(CANDIDATE_PERMS_FILE, 'w', encoding='utf-8') as f:
-        json.dump({'default': perms}, f, ensure_ascii=False, indent=2)
-
-def load_candidates():
-    """Load candidates from JSON file"""
-    if os.path.exists(CANDIDATES_FILE):
-        try:
-            with open(CANDIDATES_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return []
-    return []
-
-def save_candidates(candidates):
-    """Save candidates to JSON file"""
-    with open(CANDIDATES_FILE, 'w', encoding='utf-8') as f:
-        json.dump(candidates, f, ensure_ascii=False, indent=2)
+# load_candidates / save_candidates imported from db.py
 
 @app.route('/api/candidates/submit-questionnaire', methods=['POST'])
 def submit_questionnaire():
@@ -1174,6 +1177,311 @@ def update_candidate_permissions(candidate_id):
         print(f'Update candidate permissions error: {e}')
         return jsonify({'error': 'שגיאה בעדכון הרשאות מועמד'}), 500
 
+# ==================== FIELD VISIBILITY (PUBLIC/PRIVATE/MEDICAL) ====================
+
+# load_field_visibility_defaults / save_field_visibility_defaults imported from db.py
+FIELD_VISIBILITY_FILE = os.path.join(DATA_DIR, 'field_visibility.json')  # kept for reference
+
+def resolve_field_visibility(candidate):
+    """Resolve effective field visibility for a candidate (default + override)."""
+    defaults = load_field_visibility_defaults()
+    overrides = candidate.get('fieldVisibility') or {}
+    resolved = dict(defaults)
+    resolved.update(overrides)
+    return resolved
+
+def filter_candidate_by_visibility(candidate, caller_permissions):
+    """Filter candidate personalDetails based on caller's permissions and field visibility."""
+    visibility = resolve_field_visibility(candidate)
+    is_main_admin = caller_permissions is None  # None signals main_admin (bypasses all)
+    can_view_private = is_main_admin or 'view_private_profile' in (caller_permissions or [])
+    can_view_medical = is_main_admin or 'view_medical_data' in (caller_permissions or [])
+    can_view_public = is_main_admin or 'view_public_profile' in (caller_permissions or [])
+
+    if is_main_admin:
+        return candidate
+
+    import copy
+    filtered = copy.deepcopy(candidate)
+    pd = filtered.get('personalDetails', {})
+    for field_key, level in visibility.items():
+        if field_key.startswith('personalDetails.'):
+            field_name = field_key.split('.', 1)[1]
+            if field_name in pd:
+                if level == 'public' and not can_view_public:
+                    pd[field_name] = None
+                elif level == 'private' and not can_view_private:
+                    pd[field_name] = None
+                elif level == 'medical' and not can_view_medical:
+                    pd[field_name] = None
+    filtered['personalDetails'] = pd
+    return filtered
+
+@app.route('/api/field-visibility/defaults', methods=['GET'])
+def get_field_visibility_defaults():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        defaults = load_field_visibility_defaults()
+        return jsonify({'defaults': defaults})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/field-visibility/defaults', methods=['PUT'])
+def update_field_visibility_defaults():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_file_permissions'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        data = request.get_json() or {}
+        defaults = data.get('defaults', {})
+        save_field_visibility_defaults(defaults)
+        return jsonify({'success': True, 'message': 'ברירת מחדל לנראות שדות עודכנה'})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/candidates/<candidate_id>/field-visibility', methods=['GET'])
+def get_candidate_field_visibility(candidate_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        defaults = load_field_visibility_defaults()
+        overrides = candidate.get('fieldVisibility')
+        resolved = resolve_field_visibility(candidate)
+        return jsonify({
+            'defaults': defaults,
+            'overrides': overrides,
+            'resolved': resolved,
+            'usesDefaults': overrides is None
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/candidates/<candidate_id>/field-visibility', methods=['PUT'])
+def update_candidate_field_visibility(candidate_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_file_permissions'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        data = request.get_json() or {}
+        visibility = data.get('fieldVisibility', None)
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        candidate['fieldVisibility'] = visibility
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        msg = 'נראות שדות אופסה לברירת המחדל' if visibility is None else 'נראות שדות עודכנה'
+        return jsonify({'success': True, 'message': msg})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# ==================== FILE UPLOADS ====================
+
+UPLOADS_DIR = os.path.join(DATA_DIR, 'uploads')
+UPLOADS_META_FILE = os.path.join(DATA_DIR, 'uploads_meta.json')
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'rtf'}
+MAX_FILE_SIZE = 16 * 1024 * 1024  # 16MB
+
+os.makedirs(UPLOADS_DIR, exist_ok=True)
+
+# load_uploads_meta / save_uploads_meta imported from db.py
+
+def allowed_file(filename):
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+def can_view_file(file_meta, payload):
+    if payload.get('userType') == 'main_admin':
+        return True
+    vis = file_meta.get('visibility', {})
+    level = vis.get('level', 'private')
+    user_perms = payload.get('permissions', [])
+    user_type = payload.get('userType', '')
+    user_id = payload.get('userId', '')
+
+    if vis.get('allowedUserIds') and user_id in vis['allowedUserIds']:
+        return True
+    if vis.get('allowedUserTypes') and user_type in vis['allowedUserTypes']:
+        return True
+
+    if level == 'public' and 'view_public_profile' in user_perms:
+        return True
+    if level == 'private' and 'view_private_profile' in user_perms:
+        return True
+    if level == 'medical' and 'view_medical_data' in user_perms:
+        return True
+    return False
+
+@app.route('/api/candidates/<candidate_id>/files', methods=['POST'])
+def upload_candidate_file(candidate_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'upload_files'):
+            return jsonify({'error': 'אין הרשאה להעלאת קבצים'}), 403
+
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+
+        if 'file' not in request.files:
+            return jsonify({'error': 'לא נבחר קובץ'}), 400
+        file = request.files['file']
+        if file.filename == '':
+            return jsonify({'error': 'לא נבחר קובץ'}), 400
+        if not allowed_file(file.filename):
+            return jsonify({'error': 'סוג קובץ לא מורשה'}), 400
+
+        file.seek(0, 2)
+        size = file.tell()
+        file.seek(0)
+        if size > MAX_FILE_SIZE:
+            return jsonify({'error': 'הקובץ גדול מדי (מקסימום 16MB)'}), 400
+
+        file_id = str(uuid4())
+        ext = file.filename.rsplit('.', 1)[1].lower()
+        stored_name = f'{file_id}.{ext}'
+        candidate_dir = os.path.join(UPLOADS_DIR, candidate_id)
+        os.makedirs(candidate_dir, exist_ok=True)
+        file.save(os.path.join(candidate_dir, stored_name))
+
+        file_type = request.form.get('type', 'document')
+        visibility_level = request.form.get('visibilityLevel', 'private')
+        allowed_types_str = request.form.get('allowedUserTypes', '')
+        allowed_ids_str = request.form.get('allowedUserIds', '')
+
+        meta = {
+            'fileId': file_id,
+            'candidateId': candidate_id,
+            'filename': secure_filename(file.filename) or file.filename,
+            'originalName': file.filename,
+            'storedAs': f'{candidate_id}/{stored_name}',
+            'type': file_type,
+            'mimeType': file.content_type or 'application/octet-stream',
+            'size': size,
+            'visibility': {
+                'level': visibility_level,
+                'allowedUserTypes': [t.strip() for t in allowed_types_str.split(',') if t.strip()] if allowed_types_str else [],
+                'allowedUserIds': [i.strip() for i in allowed_ids_str.split(',') if i.strip()] if allowed_ids_str else []
+            },
+            'uploadedBy': payload.get('userId', ''),
+            'uploadedAt': datetime.now().isoformat()
+        }
+
+        all_meta = load_uploads_meta()
+        all_meta.append(meta)
+        save_uploads_meta(all_meta)
+
+        print(f'✅ File uploaded: {file.filename} → {stored_name} for candidate {candidate_id}')
+        return jsonify({'success': True, 'file': meta}), 201
+    except Exception as e:
+        print(f'Upload error: {e}')
+        return jsonify({'error': 'שגיאה בהעלאת קובץ'}), 500
+
+@app.route('/api/candidates/<candidate_id>/files', methods=['GET'])
+def list_candidate_files(candidate_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+
+        all_meta = load_uploads_meta()
+        candidate_files = [f for f in all_meta if f.get('candidateId') == candidate_id]
+        visible = [f for f in candidate_files if can_view_file(f, payload)]
+        return jsonify(visible)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/files/<file_id>', methods=['GET'])
+def serve_file(file_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+
+        all_meta = load_uploads_meta()
+        file_meta = next((f for f in all_meta if f.get('fileId') == file_id), None)
+        if not file_meta:
+            return jsonify({'error': 'קובץ לא נמצא'}), 404
+
+        if not can_view_file(file_meta, payload):
+            return jsonify({'error': 'אין הרשאה לצפות בקובץ זה'}), 403
+
+        stored_path = file_meta['storedAs']
+        directory = os.path.join(UPLOADS_DIR, os.path.dirname(stored_path))
+        filename = os.path.basename(stored_path)
+        return send_from_directory(directory, filename, as_attachment=False)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/files/<file_id>', methods=['DELETE'])
+def delete_file(file_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_file_permissions'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+
+        all_meta = load_uploads_meta()
+        file_meta = next((f for f in all_meta if f.get('fileId') == file_id), None)
+        if not file_meta:
+            return jsonify({'error': 'קובץ לא נמצא'}), 404
+
+        file_path = os.path.join(UPLOADS_DIR, file_meta['storedAs'])
+        if os.path.exists(file_path):
+            os.remove(file_path)
+
+        all_meta = [f for f in all_meta if f.get('fileId') != file_id]
+        save_uploads_meta(all_meta)
+
+        print(f'✅ File deleted: {file_id}')
+        return jsonify({'success': True, 'message': 'קובץ נמחק'})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/files/<file_id>/visibility', methods=['PUT'])
+def update_file_visibility(file_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_file_permissions'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+
+        data = request.get_json() or {}
+        all_meta = load_uploads_meta()
+        file_meta = next((f for f in all_meta if f.get('fileId') == file_id), None)
+        if not file_meta:
+            return jsonify({'error': 'קובץ לא נמצא'}), 404
+
+        vis = file_meta.get('visibility', {})
+        if 'level' in data:
+            vis['level'] = data['level']
+        if 'allowedUserTypes' in data:
+            vis['allowedUserTypes'] = data['allowedUserTypes']
+        if 'allowedUserIds' in data:
+            vis['allowedUserIds'] = data['allowedUserIds']
+        file_meta['visibility'] = vis
+
+        save_uploads_meta(all_meta)
+        return jsonify({'success': True, 'message': 'נראות קובץ עודכנה', 'file': file_meta})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 # ==================== RELATIVES & FORBIDDEN MARRIAGE ====================
 
 def _relative_public_details(candidate):
@@ -1433,20 +1741,7 @@ def get_candidate_history(candidate_id):
 
 MATCHES_FILE = os.path.join(DATA_DIR, 'matches.json')
 
-def load_matches():
-    """Load matches from JSON file"""
-    if os.path.exists(MATCHES_FILE):
-        try:
-            with open(MATCHES_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return []
-    return []
-
-def save_matches(matches):
-    """Save matches to JSON file"""
-    with open(MATCHES_FILE, 'w', encoding='utf-8') as f:
-        json.dump(matches, f, ensure_ascii=False, indent=2)
+# load_matches / save_matches imported from db.py
 
 @app.route('/api/matches', methods=['POST'])
 def create_match():
@@ -2126,6 +2421,7 @@ def health():
 # ==================== MAIN ====================
 
 if __name__ == '__main__':
+    migrate_json_to_db()
     initialize_default_users()
     print("""
 ╔════════════════════════════════════════╗
@@ -2139,4 +2435,6 @@ if __name__ == '__main__':
 ║   Pass: 12345678                       ║
 ╚════════════════════════════════════════╝
     """)
-    app.run(debug=True, host='localhost', port=5000)
+    port = int(os.environ.get('PORT', 5000))
+    debug = os.environ.get('FLASK_ENV') != 'production'
+    app.run(debug=debug, host='0.0.0.0', port=port)

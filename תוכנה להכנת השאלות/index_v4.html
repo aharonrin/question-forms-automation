@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מכין השאלות - גרסה 4.0</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            direction: rtl;
+        }
+
+        .container {
+            max-width: 1500px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+            color: #2c3e50;
+        }
+
+        h1 {
+            font-size: 2.2em;
+            margin-bottom: 5px;
+        }
+
+        .subtitle {
+            font-size: 1em;
+            color: #555;
+            margin-bottom: 15px;
+        }
+
+        .toolbar {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+
+        .toolbar .btn {
+            padding: 10px 18px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.9em;
+        }
+
+        .btn-export { background-color: #a9dfbf; color: white; }
+        .btn-export:hover { background-color: #7dbd9f; }
+
+        .btn-import { background-color: #85c1e9; color: white; }
+        .btn-import:hover { background-color: #5dade2; }
+
+        .btn-categories { background-color: #f5b7b1; color: white; }
+        .btn-categories:hover { background-color: #ec7063; }
+
+        .btn-preset { background-color: #e8daef; color: white; }
+        .btn-preset:hover { background-color: #c39bd3; }
+
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr 2fr;
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            padding: 20px;
+        }
+
+        .card:hover { box-shadow: 0 8px 12px rgba(0,0,0,0.15); }
+
+        .section-title {
+            font-size: 1.3em;
+            color: #2c3e50;
+            margin-bottom: 15px;
+            border-bottom: 3px solid #d4e6f1;
+            padding-bottom: 8px;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: #34495e;
+            font-weight: 600;
+            font-size: 0.9em;
+        }
+
+        input[type="text"], input[type="number"], input[type="file"], textarea, select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #e0e6ed;
+            border-radius: 8px;
+            font-size: 0.9em;
+            font-family: inherit;
+            direction: rtl;
+            transition: border-color 0.3s ease;
+        }
+
+        input:focus, textarea:focus, select:focus {
+            outline: none;
+            border-color: #85c1e9;
+            background-color: #f0f8ff;
+        }
+
+        textarea { resize: vertical; min-height: 70px; }
+
+        .row-group {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        .row-triple {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 12px;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.9em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin: 4px;
+        }
+
+        .btn-primary { background-color: #85c1e9; color: white; }
+        .btn-primary:hover { background-color: #5dade2; transform: translateY(-2px); }
+
+        .btn-secondary { background-color: #abebc6; color: white; }
+        .btn-secondary:hover { background-color: #82e0aa; }
+
+        .btn-danger { background-color: #f5b7b1; color: white; }
+        .btn-danger:hover { background-color: #ec7063; }
+
+        .btn-small {
+            padding: 6px 12px;
+            font-size: 0.8em;
+            margin: 2px;
+        }
+
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            margin: 8px 0;
+            gap: 10px;
+        }
+
+        .checkbox-group input[type="checkbox"] {
+            width: auto;
+            cursor: pointer;
+        }
+
+        .checkbox-group label {
+            margin: 0;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .questions-list {
+            max-height: 700px;
+            overflow-y: auto;
+        }
+
+        .question-card {
+            background: #f8f9fa;
+            padding: 15px;
+            margin-bottom: 12px;
+            border-radius: 8px;
+            border-right: 4px solid #85c1e9;
+            transition: all 0.3s ease;
+        }
+
+        .question-card:hover {
+            background: #eef5fb;
+            transform: translateX(-3px);
+        }
+
+        .question-number {
+            font-size: 1.1em;
+            font-weight: 700;
+            color: #85c1e9;
+            margin-right: 8px;
+            min-width: 30px;
+        }
+
+        .question-title {
+            font-weight: 600;
+            color: #2c3e50;
+            margin-bottom: 8px;
+            font-size: 1em;
+            display: flex;
+            align-items: center;
+        }
+
+        .question-meta {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 8px;
+            font-size: 0.85em;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-size: 0.75em;
+            font-weight: 600;
+            margin-right: 4px;
+            margin-bottom: 4px;
+        }
+
+        .badge-category { background-color: #d4e6f1; color: #1a5276; }
+        .badge-importance-high { background-color: #fadbd8; color: #78281f; }
+        .badge-importance-medium { background-color: #fdeaa8; color: #7d6608; }
+        .badge-importance-low { background-color: #d5f4e6; color: #186a3b; }
+        .badge-type { background-color: #e8daef; color: #512e5f; }
+
+        .question-actions {
+            display: flex;
+            gap: 6px;
+            margin-top: 10px;
+            flex-wrap: wrap;
+        }
+
+        .message {
+            padding: 12px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+            display: none;
+        }
+
+        .message.show { display: block; }
+        .message.success { background-color: #d5f4e6; color: #196f3d; border-right: 4px solid #27ae60; }
+        .message.error { background-color: #fadbd8; color: #922b21; border-right: 4px solid #e74c3c; }
+
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal.show { display: flex; }
+
+        .modal-content {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            max-width: 700px;
+            width: 90%;
+            max-height: 90vh;
+            overflow-y: auto;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+        }
+
+        .modal-title {
+            font-size: 1.5em;
+            color: #2c3e50;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #d4e6f1;
+            padding-bottom: 10px;
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 0;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #e0e6ed;
+        }
+
+        .tab-button {
+            padding: 12px 20px;
+            border: none;
+            background: none;
+            cursor: pointer;
+            font-weight: 600;
+            color: #888;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s ease;
+        }
+
+        .tab-button.active {
+            color: #85c1e9;
+            border-bottom-color: #85c1e9;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active { display: block; }
+
+        .date-picker-container {
+            background: #f0f8ff;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 10px;
+        }
+
+        .calendar-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            font-weight: 600;
+        }
+
+        .calendar-nav {
+            display: flex;
+            gap: 10px;
+        }
+
+        .calendar-nav button {
+            padding: 5px 10px;
+            background: #85c1e9;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        .calendar-nav button:hover {
+            background: #5dade2;
+        }
+
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 5px;
+            margin-top: 10px;
+        }
+
+        .calendar-day {
+            padding: 8px;
+            text-align: center;
+            border-radius: 4px;
+            cursor: pointer;
+            background: white;
+            border: 1px solid #ddd;
+            font-size: 0.9em;
+            transition: all 0.2s;
+        }
+
+        .calendar-day:hover {
+            background: #d4e6f1;
+            border-color: #85c1e9;
+        }
+
+        .calendar-day.selected {
+            background: #85c1e9;
+            color: white;
+            border-color: #85c1e9;
+        }
+
+        .calendar-day.other-month {
+            color: #ccc;
+        }
+
+        .calendar-day.header {
+            font-weight: 600;
+            background: #e8daef;
+            cursor: default;
+        }
+
+        .calendar-day.header:hover {
+            background: #e8daef;
+        }
+
+        .date-display {
+            background: white;
+            padding: 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+            text-align: center;
+            font-weight: 600;
+            color: #85c1e9;
+        }
+
+        @media (max-width: 768px) {
+            .main-grid { grid-template-columns: 1fr; }
+            .row-group { grid-template-columns: 1fr; }
+            .row-triple { grid-template-columns: 1fr; }
+            h1 { font-size: 1.6em; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📋 מכין השאלות</h1>
+            <p class="subtitle">ניהול מאגר שאלות מתקדם - גרסה 4.0 עם תאריך וטלפון</p>
+        </header>
+
+        <div class="toolbar">
+            <button class="btn btn-categories" onclick="openCategoriesModal()">🏷️ ניהול קטגוריות</button>
+            <button class="btn btn-preset" onclick="addPresetQuestions()">📚 הוסף שאלות מנחה</button>
+            <button class="btn btn-export" onclick="exportToJSON()">📥 ייצוא JSON</button>
+            <button class="btn btn-import" onclick="document.getElementById('importFile').click()">📤 ייבוא JSON</button>
+            <input type="file" id="importFile" accept=".json" style="display:none" onchange="importFromJSON(event)">
+        </div>
+
+        <div class="message" id="message"></div>
+
+        <div class="main-grid">
+            <div>
+                <div class="card">
+                    <h2 class="section-title">➕ שאלה חדשה</h2>
+
+                    <div class="tabs">
+                        <button class="tab-button active" onclick="switchTab('basic')">בסיסי</button>
+                        <button class="tab-button" onclick="switchTab('advanced')">מתקדם</button>
+                    </div>
+
+                    <div id="basic" class="tab-content active">
+                        <div class="form-group">
+                            <label for="questionText">טקסט השאלה *</label>
+                            <textarea id="questionText" placeholder="הקלד את השאלה..."></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="categorySelect">קטגוריה *</label>
+                            <select id="categorySelect">
+                                <option value="">בחר קטגוריה</option>
+                            </select>
+                        </div>
+
+                        <div class="row-group">
+                            <div class="form-group">
+                                <label for="answerType">סוג תשובה *</label>
+                                <select id="answerType" onchange="updateTypeOptions()">
+                                    <option value="">בחר</option>
+                                    <option value="short">מלל קצר</option>
+                                    <option value="multiple">רב ברירה</option>
+                                    <option value="number">מספר</option>
+                                    <option value="long">מלל</option>
+                                    <option value="date">תאריך</option>
+                                    <option value="phone">טלפון</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="importance">רמת חשיבות</label>
+                                <select id="importance">
+                                    <option value="low">נמוכה</option>
+                                    <option value="medium" selected>בינונית</option>
+                                    <option value="high">גבוהה</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="isRequired" checked>
+                                <label for="isRequired">שאלת חובה</label>
+                            </div>
+                        </div>
+
+                        <div id="typeOptionsContainer"></div>
+                    </div>
+
+                    <div id="advanced" class="tab-content">
+                        <div class="form-group">
+                            <label for="acceptableAnswers">תשובות מקובלות</label>
+                            <textarea id="acceptableAnswers" placeholder="תאר את התשובות המקובלות..."></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="allowMultipleAnswers">
+                                <label for="allowMultipleAnswers">אפשר בחירת כמה תשובות</label>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="explanation">הסבר או הערות לשאלה</label>
+                            <textarea id="explanation" placeholder="הוסף הסבר..."></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="followUpQuestion">שאלת המשך (אופציונלי)</label>
+                            <select id="followUpQuestion">
+                                <option value="">אין שאלת המשך</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="titleTag">תגית שם (למידע נוסף)</label>
+                            <select id="titleTag">
+                                <option value="">בחר תגית (אופציונלי)</option>
+                                <option value="name">שם פרטי</option>
+                                <option value="father_name">שם אב</option>
+                                <option value="mother_name">שם אם</option>
+                                <option value="child_name">שם ילד/ה</option>
+                                <option value="grandfather_name">שם סבא</option>
+                                <option value="grandmother_name">שם סבתא</option>
+                                <option value="other_name">שם אחר</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <button class="btn btn-primary" onclick="addQuestion()">💾 הוסף שאלה</button>
+                    <button class="btn btn-secondary" onclick="clearForm()">🔄 נקה</button>
+                </div>
+            </div>
+
+            <div>
+                <div class="card">
+                    <h2 class="section-title">📚 בנק השאלות</h2>
+                    <div class="questions-list" id="questionsList"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="editModal">
+        <div class="modal-content">
+            <h2 class="modal-title">✏️ עריכת שאלה</h2>
+            <div class="tabs">
+                <button class="tab-button active" onclick="switchEditTab('basic')">בסיסי</button>
+                <button class="tab-button" onclick="switchEditTab('advanced')">מתקדם</button>
+            </div>
+
+            <div id="editBasic" class="tab-content active">
+                <div class="form-group">
+                    <label for="editQuestionNumber">מספר השאלה</label>
+                    <input type="number" id="editQuestionNumber" min="1">
+                </div>
+
+                <div class="form-group">
+                    <label for="editQuestionText">טקסט השאלה</label>
+                    <textarea id="editQuestionText"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label for="editCategorySelect">קטגוריה</label>
+                    <select id="editCategorySelect"></select>
+                </div>
+
+                <div class="row-group">
+                    <div class="form-group">
+                        <label for="editAnswerType">סוג תשובה</label>
+                        <select id="editAnswerType" onchange="updateEditTypeOptions()">
+                            <option value="short">מלל קצר</option>
+                            <option value="multiple">רב ברירה</option>
+                            <option value="number">מספר</option>
+                            <option value="long">מלל</option>
+                            <option value="date">תאריך</option>
+                            <option value="phone">טלפון</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="editImportance">רמת חשיבות</label>
+                        <select id="editImportance">
+                            <option value="low">נמוכה</option>
+                            <option value="medium">בינונית</option>
+                            <option value="high">גבוהה</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="editIsRequired">
+                        <label for="editIsRequired">שאלת חובה</label>
+                    </div>
+                </div>
+
+                <div id="editTypeOptionsContainer"></div>
+            </div>
+
+            <div id="editAdvanced" class="tab-content">
+                <div class="form-group">
+                    <label for="editAcceptableAnswers">תשובות מקובלות</label>
+                    <textarea id="editAcceptableAnswers"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="editAllowMultipleAnswers">
+                        <label for="editAllowMultipleAnswers">אפשר בחירת כמה תשובות</label>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="editExplanation">הסבר או הערות</label>
+                    <textarea id="editExplanation"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label for="editFollowUpQuestion">שאלת המשך</label>
+                    <select id="editFollowUpQuestion"></select>
+                </div>
+
+                <div class="form-group">
+                    <label for="editTitleTag">תגית שם</label>
+                    <select id="editTitleTag">
+                        <option value="">אין</option>
+                        <option value="name">שם פרטי</option>
+                        <option value="father_name">שם אב</option>
+                        <option value="mother_name">שם אם</option>
+                        <option value="child_name">שם ילד/ה</option>
+                        <option value="grandfather_name">שם סבא</option>
+                        <option value="grandmother_name">שם סבתא</option>
+                        <option value="other_name">שם אחר</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn btn-primary" onclick="saveEditedQuestion()">💾 שמור</button>
+                <button class="btn btn-secondary" onclick="closeEditModal()">❌ סגור</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="categoriesModal">
+        <div class="modal-content">
+            <h2 class="modal-title">🏷️ ניהול קטגוריות</h2>
+
+            <div class="form-group">
+                <label for="newCategoryName">שם קטגוריה חדשה</label>
+                <input type="text" id="newCategoryName" placeholder="הקלד שם קטגוריה...">
+            </div>
+
+            <button class="btn btn-primary" onclick="addCategory()">➕ הוסף קטגוריה</button>
+
+            <h3 style="margin-top: 20px; margin-bottom: 10px;">קטגוריות קיימות:</h3>
+            <div id="categoriesList"></div>
+
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="closeCategoriesModal()">סגור</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let questions = [];
+        let categories = [];
+        let currentEditId = null;
+        let nextQuestionNumber = 1;
+
+        function generateId() {
+            return Date.now() + Math.random().toString(36).substr(2, 9);
+        }
+
+        function loadData() {
+            const savedQuestions = localStorage.getItem('questions');
+            const savedCategories = localStorage.getItem('categories');
+
+            if (savedQuestions) questions = JSON.parse(savedQuestions);
+            if (savedCategories) categories = JSON.parse(savedCategories);
+            else initializeDefaultCategories();
+
+            calculateNextQuestionNumber();
+            updateCategorySelects();
+            updateFollowUpQuestions();
+            displayQuestions();
+        }
+
+        function initializeDefaultCategories() {
+            categories = [
+                { id: generateId(), name: 'כללי', color: '#85c1e9' },
+                { id: generateId(), name: 'אישיות', color: '#abebc6' },
+                { id: generateId(), name: 'פרטים אישיים', color: '#f5b7b1' }
+            ];
+            saveCategories();
+        }
+
+        function calculateNextQuestionNumber() {
+            if (questions.length === 0) nextQuestionNumber = 1;
+            else nextQuestionNumber = Math.max(...questions.map(q => q.number || 0)) + 1;
+        }
+
+        function saveData() {
+            localStorage.setItem('questions', JSON.stringify(questions));
+        }
+
+        function saveCategories() {
+            localStorage.setItem('categories', JSON.stringify(categories));
+        }
+
+        function updateCategorySelects() {
+            const selects = ['categorySelect', 'editCategorySelect'];
+            selects.forEach(id => {
+                const select = document.getElementById(id);
+                if (select) {
+                    const currentValue = select.value;
+                    select.innerHTML = '<option value="">בחר קטגוריה</option>';
+                    categories.forEach(cat => {
+                        const option = document.createElement('option');
+                        option.value = cat.id;
+                        option.textContent = cat.name;
+                        select.appendChild(option);
+                    });
+                    select.value = currentValue;
+                }
+            });
+        }
+
+        function updateFollowUpQuestions() {
+            const selects = ['followUpQuestion', 'editFollowUpQuestion'];
+            selects.forEach(id => {
+                const select = document.getElementById(id);
+                if (select) {
+                    const currentValue = select.value;
+                    select.innerHTML = '<option value="">אין שאלת המשך</option>';
+                    questions.forEach(q => {
+                        const option = document.createElement('option');
+                        option.value = q.id;
+                        option.textContent = `${q.number}. ${q.text.substring(0, 50)}`;
+                        select.appendChild(option);
+                    });
+                    select.value = currentValue;
+                }
+            });
+        }
+
+        function switchTab(tab) {
+            document.querySelectorAll('div#basic, div#advanced').forEach(el => el.classList.remove('active'));
+            document.getElementById(tab).classList.add('active');
+            event.target.classList.add('active');
+            document.querySelectorAll('div#basic .tab-button, div#advanced .tab-button').forEach(el => el.classList.remove('active'));
+        }
+
+        function switchEditTab(tab) {
+            document.querySelectorAll('div#editBasic, div#editAdvanced').forEach(el => el.classList.remove('active'));
+            document.getElementById('edit' + tab.charAt(0).toUpperCase() + tab.slice(1)).classList.add('active');
+            event.target.classList.add('active');
+        }
+
+        function openCategoriesModal() {
+            displayCategories();
+            document.getElementById('categoriesModal').classList.add('show');
+        }
+
+        function closeCategoriesModal() {
+            document.getElementById('categoriesModal').classList.remove('show');
+        }
+
+        function addCategory() {
+            const name = document.getElementById('newCategoryName').value.trim();
+            if (!name) {
+                showMessage('אנא הקלד שם קטגוריה', 'error');
+                return;
+            }
+            categories.push({ id: generateId(), name: name, color: '#85c1e9' });
+            saveCategories();
+            updateCategorySelects();
+            displayCategories();
+            document.getElementById('newCategoryName').value = '';
+            showMessage('✅ קטגוריה נוספה!', 'success');
+        }
+
+        function deleteCategory(id) {
+            if (confirm('האם אתה בטוח?')) {
+                categories = categories.filter(c => c.id !== id);
+                saveCategories();
+                updateCategorySelects();
+                displayCategories();
+                showMessage('✅ קטגוריה נמחקה!', 'success');
+            }
+        }
+
+        function displayCategories() {
+            const list = document.getElementById('categoriesList');
+            list.innerHTML = categories.map(cat => `
+                <div style="background: #f0f8ff; padding: 10px; margin: 8px 0; border-radius: 6px; display: flex; justify-content: space-between;">
+                    <span>${cat.name}</span>
+                    <button class="btn btn-danger btn-small" onclick="deleteCategory('${cat.id}')">🗑️</button>
+                </div>
+            `).join('');
+        }
+
+        function updateTypeOptions() {
+            const type = document.getElementById('answerType').value;
+            const container = document.getElementById('typeOptionsContainer');
+            container.innerHTML = '';
+
+            if (type === 'short') {
+                container.innerHTML = `
+                    <div class="row-group">
+                        <div class="form-group">
+                            <label for="maxLength">אורך מקסימלי (תווים)</label>
+                            <input type="number" id="maxLength" value="30" min="1">
+                        </div>
+                        <div class="form-group">
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="unlimitedLength">
+                                <label for="unlimitedLength">ללא הגבלה</label>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                document.getElementById('unlimitedLength').addEventListener('change', function() {
+                    document.getElementById('maxLength').disabled = this.checked;
+                });
+            } else if (type === 'multiple') {
+                container.innerHTML = `
+                    <div class="form-group">
+                        <label>אפשרויות תשובה</label>
+                        <div id="optionsContainer"></div>
+                        <button class="btn btn-secondary btn-small" type="button" onclick="addOption()">➕ הוסף</button>
+                    </div>
+                `;
+                addOption();
+                addOption();
+            } else if (type === 'number') {
+                container.innerHTML = `
+                    <div class="row-triple">
+                        <div class="form-group">
+                            <label for="minNumber">מינימום</label>
+                            <input type="number" id="minNumber" value="0">
+                        </div>
+                        <div class="form-group">
+                            <label for="maxNumber">מקסימום</label>
+                            <input type="number" id="maxNumber" value="100">
+                        </div>
+                        <div class="form-group">
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="unlimitedNumber">
+                                <label for="unlimitedNumber">ללא</label>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                document.getElementById('unlimitedNumber').addEventListener('change', function() {
+                    document.getElementById('minNumber').disabled = this.checked;
+                    document.getElementById('maxNumber').disabled = this.checked;
+                });
+            } else if (type === 'date') {
+                container.innerHTML = `
+                    <div class="form-group">
+                        <label for="dateFormat">אופן בחירת התאריך:</label>
+                        <select id="dateFormat">
+                            <option value="picker">בחירה ידנית (שנה, חודש, יום)</option>
+                            <option value="calendar">בחירה מיומן</option>
+                            <option value="both">שניהם</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="dateCalendar">הצג גם תאריך עברי:</label>
+                        <div class="checkbox-group">
+                            <input type="checkbox" id="dateCalendar" checked>
+                            <label for="dateCalendar">כן</label>
+                        </div>
+                    </div>
+                `;
+            } else if (type === 'phone') {
+                container.innerHTML = `
+                    <div class="form-group">
+                        <label for="phoneFormat">פורמט טלפון:</label>
+                        <select id="phoneFormat">
+                            <option value="israel">ישראל (+972-XX-XXXXXX)</option>
+                            <option value="international">בינלאומי</option>
+                            <option value="any">כל פורמט</option>
+                        </select>
+                    </div>
+                `;
+            }
+        }
+
+        function addOption() {
+            const container = document.getElementById('optionsContainer');
+            if (!container) return;
+            const optionId = 'option-' + Date.now() + Math.random();
+            const optionHtml = `
+                <div class="option-item" id="${optionId}" style="background-color: #f8f9fa; padding: 10px; margin: 6px 0; border-radius: 6px; display: flex; gap: 8px;">
+                    <input type="text" placeholder="הקלד אפשרות...">
+                    <button class="btn btn-danger btn-small" type="button" onclick="removeOption('${optionId}')">🗑️</button>
+                </div>
+            `;
+            container.innerHTML += optionHtml;
+        }
+
+        function removeOption(id) {
+            const element = document.getElementById(id);
+            if (element) element.remove();
+        }
+
+        function addQuestion() {
+            const text = document.getElementById('questionText').value.trim();
+            const type = document.getElementById('answerType').value;
+            const categoryId = document.getElementById('categorySelect').value;
+            const importance = document.getElementById('importance').value;
+            const isRequired = document.getElementById('isRequired').checked;
+            const acceptableAnswers = document.getElementById('acceptableAnswers').value.trim();
+            const allowMultiple = document.getElementById('allowMultipleAnswers').checked;
+            const explanation = document.getElementById('explanation').value.trim();
+            const followUp = document.getElementById('followUpQuestion').value.trim();
+            const titleTag = document.getElementById('titleTag').value;
+
+            if (!text || !type || !categoryId) {
+                showMessage('אנא מלא שדות חובה', 'error');
+                return;
+            }
+
+            const question = {
+                id: generateId(),
+                number: nextQuestionNumber++,
+                text: text,
+                type: type,
+                categoryId: categoryId,
+                importance: importance,
+                isRequired: isRequired,
+                acceptableAnswers: acceptableAnswers,
+                allowMultipleAnswers: allowMultiple,
+                explanation: explanation,
+                followUp: followUp,
+                titleTag: titleTag,
+                importanceRating: { level: importance, score: 5 },
+                metadata: {}
+            };
+
+            if (type === 'short') {
+                const unlimited = document.getElementById('unlimitedLength')?.checked;
+                question.metadata.maxLength = unlimited ? null : (parseInt(document.getElementById('maxLength').value) || 30);
+            } else if (type === 'multiple') {
+                const options = Array.from(document.querySelectorAll('#optionsContainer input'))
+                    .map(input => input.value.trim())
+                    .filter(val => val);
+                if (options.length < 2) {
+                    showMessage('רב ברירה חייבת להכיל לפחות 2 אפשרויות', 'error');
+                    return;
+                }
+                question.metadata.options = options;
+            } else if (type === 'number') {
+                const unlimited = document.getElementById('unlimitedNumber')?.checked;
+                if (unlimited) {
+                    question.metadata.min = null;
+                    question.metadata.max = null;
+                } else {
+                    question.metadata.min = parseInt(document.getElementById('minNumber').value) || 0;
+                    question.metadata.max = parseInt(document.getElementById('maxNumber').value) || 100;
+                }
+            } else if (type === 'date') {
+                question.metadata.format = document.getElementById('dateFormat').value;
+                question.metadata.hebrew = document.getElementById('dateCalendar').checked;
+            } else if (type === 'phone') {
+                question.metadata.format = document.getElementById('phoneFormat').value;
+            }
+
+            questions.push(question);
+            saveData();
+            clearForm();
+            updateFollowUpQuestions();
+            displayQuestions();
+            showMessage('✅ שאלה נוספה!', 'success');
+        }
+
+        function clearForm() {
+            document.getElementById('questionText').value = '';
+            document.getElementById('categorySelect').value = '';
+            document.getElementById('answerType').value = '';
+            document.getElementById('importance').value = 'medium';
+            document.getElementById('isRequired').checked = true;
+            document.getElementById('acceptableAnswers').value = '';
+            document.getElementById('allowMultipleAnswers').checked = false;
+            document.getElementById('explanation').value = '';
+            document.getElementById('followUpQuestion').value = '';
+            document.getElementById('titleTag').value = '';
+            document.getElementById('typeOptionsContainer').innerHTML = '';
+        }
+
+        function displayQuestions() {
+            const container = document.getElementById('questionsList');
+
+            if (questions.length === 0) {
+                container.innerHTML = '<p style="text-align: center; color: #999; padding: 30px;">אין שאלות עדיין.</p>';
+                return;
+            }
+
+            const sorted = [...questions].sort((a, b) => (a.number || 0) - (b.number || 0));
+
+            container.innerHTML = sorted.map((q) => {
+                const cat = categories.find(c => c.id === q.categoryId);
+                const typeLabel = getTypeLabel(q.type);
+                return `
+                    <div class="question-card">
+                        <div class="question-title">
+                            <span class="question-number">${q.number}</span>
+                            ${q.text}
+                        </div>
+                        <div class="question-meta">
+                            <div>
+                                <span class="badge badge-category">${cat ? cat.name : 'ללא'}</span>
+                                <span class="badge badge-importance-${q.importance}">${q.importance}</span>
+                                <span class="badge badge-type">${typeLabel}</span>
+                            </div>
+                            <div>
+                                ${q.isRequired ? '📌' : '✓'} ${q.importanceRating ? '⭐' : ''}
+                            </div>
+                        </div>
+                        <div class="question-actions">
+                            <button class="btn btn-primary btn-small" onclick="editQuestion('${q.id}')">✏️</button>
+                            <button class="btn btn-secondary btn-small" onclick="rateImportance('${q.id}')">⭐</button>
+                            <button class="btn btn-danger btn-small" onclick="deleteQuestion('${q.id}')">🗑️</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function getTypeLabel(type) {
+            const labels = {
+                'short': '📝 קצר',
+                'multiple': '🎯 ברירה',
+                'number': '🔢 מספר',
+                'long': '📄 מלל',
+                'date': '📅 תאריך',
+                'phone': '📞 טלפון'
+            };
+            return labels[type] || type;
+        }
+
+        function editQuestion(id) {
+            currentEditId = id;
+            const q = questions.find(x => x.id === id);
+            if (!q) return;
+
+            document.getElementById('editQuestionNumber').value = q.number;
+            document.getElementById('editQuestionText').value = q.text;
+            document.getElementById('editCategorySelect').value = q.categoryId;
+            document.getElementById('editAnswerType').value = q.type;
+            document.getElementById('editImportance').value = q.importance;
+            document.getElementById('editIsRequired').checked = q.isRequired;
+            document.getElementById('editAcceptableAnswers').value = q.acceptableAnswers || '';
+            document.getElementById('editAllowMultipleAnswers').checked = q.allowMultipleAnswers || false;
+            document.getElementById('editExplanation').value = q.explanation || '';
+            document.getElementById('editFollowUpQuestion').value = q.followUp || '';
+            document.getElementById('editTitleTag').value = q.titleTag || '';
+
+            updateEditTypeOptions();
+            document.getElementById('editModal').classList.add('show');
+        }
+
+        function updateEditTypeOptions() {
+            const q = questions.find(x => x.id === currentEditId);
+            const type = document.getElementById('editAnswerType').value;
+            const container = document.getElementById('editTypeOptionsContainer');
+            container.innerHTML = '';
+
+            if (type === 'date') {
+                const format = q.metadata?.format || 'picker';
+                const hebrew = q.metadata?.hebrew !== false;
+                container.innerHTML = `
+                    <div class="form-group">
+                        <label for="editDateFormat">אופן בחירה:</label>
+                        <select id="editDateFormat">
+                            <option value="picker" ${format === 'picker' ? 'selected' : ''}>ידנית</option>
+                            <option value="calendar" ${format === 'calendar' ? 'selected' : ''}>יומן</option>
+                            <option value="both" ${format === 'both' ? 'selected' : ''}>שניהם</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <div class="checkbox-group">
+                            <input type="checkbox" id="editDateHebrew" ${hebrew ? 'checked' : ''}>
+                            <label for="editDateHebrew">הצג תאריך עברי</label>
+                        </div>
+                    </div>
+                `;
+            } else if (type === 'phone') {
+                const format = q.metadata?.format || 'israel';
+                container.innerHTML = `
+                    <div class="form-group">
+                        <label for="editPhoneFormat">פורמט:</label>
+                        <select id="editPhoneFormat">
+                            <option value="israel" ${format === 'israel' ? 'selected' : ''}>ישראל</option>
+                            <option value="international" ${format === 'international' ? 'selected' : ''}>בינלאומי</option>
+                            <option value="any" ${format === 'any' ? 'selected' : ''}>כל פורמט</option>
+                        </select>
+                    </div>
+                `;
+            }
+        }
+
+        function saveEditedQuestion() {
+            const q = questions.find(x => x.id === currentEditId);
+            if (!q) return;
+
+            const text = document.getElementById('editQuestionText').value.trim();
+            const categoryId = document.getElementById('editCategorySelect').value;
+            const type = document.getElementById('editAnswerType').value;
+
+            if (!text || !type || !categoryId) {
+                showMessage('אנא מלא שדות חובה', 'error');
+                return;
+            }
+
+            q.text = text;
+            q.categoryId = categoryId;
+            q.type = type;
+            q.importance = document.getElementById('editImportance').value;
+            q.isRequired = document.getElementById('editIsRequired').checked;
+            q.acceptableAnswers = document.getElementById('editAcceptableAnswers').value.trim();
+            q.allowMultipleAnswers = document.getElementById('editAllowMultipleAnswers').checked;
+            q.explanation = document.getElementById('editExplanation').value.trim();
+            q.followUp = document.getElementById('editFollowUpQuestion').value.trim();
+            q.titleTag = document.getElementById('editTitleTag').value;
+
+            if (type === 'date') {
+                q.metadata.format = document.getElementById('editDateFormat').value;
+                q.metadata.hebrew = document.getElementById('editDateHebrew').checked;
+            } else if (type === 'phone') {
+                q.metadata.format = document.getElementById('editPhoneFormat').value;
+            }
+
+            saveData();
+            updateFollowUpQuestions();
+            displayQuestions();
+            closeEditModal();
+            showMessage('✅ שאלה עודכנה!', 'success');
+        }
+
+        function closeEditModal() {
+            document.getElementById('editModal').classList.remove('show');
+            currentEditId = null;
+        }
+
+        function rateImportance(id) {
+            const q = questions.find(x => x.id === id);
+            if (!q) return;
+            const newScore = prompt('דירוג חשיבות (1-10):', q.importanceRating?.score || 5);
+            if (newScore && newScore >= 1 && newScore <= 10) {
+                q.importanceRating = {
+                    level: q.importance,
+                    score: parseInt(newScore)
+                };
+                saveData();
+                displayQuestions();
+                showMessage('✅ דירוג נשמר!', 'success');
+            }
+        }
+
+        function deleteQuestion(id) {
+            if (confirm('מחק שאלה?')) {
+                questions = questions.filter(q => q.id !== id);
+                saveData();
+                updateFollowUpQuestions();
+                displayQuestions();
+                showMessage('✅ שאלה נמחקה!', 'success');
+            }
+        }
+
+        function addPresetQuestions() {
+            const personalCategory = categories.find(c => c.name === 'פרטים אישיים');
+            if (!personalCategory) {
+                showMessage('קטגוריה "פרטים אישיים" לא קיימת', 'error');
+                return;
+            }
+
+            const presets = [
+                { text: 'שם האבא', type: 'short' },
+                { text: 'שם האמא', type: 'short' },
+                { text: 'שם הסבא (אב האבא)', type: 'short' },
+                { text: 'שם הסבתא (אם האבא)', type: 'short' },
+                { text: 'שם הסבא (אב האמא)', type: 'short' },
+                { text: 'שם הסבתא (אם האמא)', type: 'short' },
+                { text: 'ארץ מוצא אבי האבא', type: 'short' },
+                { text: 'ארץ מוצא אם האבא', type: 'short' },
+                { text: 'ארץ מוצא אבי האמא', type: 'short' },
+                { text: 'ארץ מוצא אם האמא', type: 'short' }
+            ];
+
+            presets.forEach(preset => {
+                questions.push({
+                    id: generateId(),
+                    number: nextQuestionNumber++,
+                    text: preset.text,
+                    type: preset.type,
+                    categoryId: personalCategory.id,
+                    importance: 'high',
+                    isRequired: true,
+                    metadata: { maxLength: 50 },
+                    acceptableAnswers: '',
+                    allowMultipleAnswers: false,
+                    explanation: '',
+                    followUp: '',
+                    titleTag: '',
+                    importanceRating: { level: 'high', score: 5 }
+                });
+            });
+
+            saveData();
+            updateFollowUpQuestions();
+            displayQuestions();
+            showMessage('✅ 10 שאלות נוספו!', 'success');
+        }
+
+        function exportToJSON() {
+            const data = {
+                questions: questions,
+                categories: categories,
+                exportDate: new Date().toLocaleString('he-IL')
+            };
+            const dataStr = JSON.stringify(data, null, 2);
+            const dataBlob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(dataBlob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `questions_${new Date().toISOString().slice(0,10)}.json`;
+            link.click();
+            showMessage('✅ ייצוא בהצלחה!', 'success');
+        }
+
+        function importFromJSON(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    questions = data.questions || [];
+                    categories = data.categories || [];
+                    if (categories.length === 0) initializeDefaultCategories();
+                    calculateNextQuestionNumber();
+                    saveData();
+                    saveCategories();
+                    updateCategorySelects();
+                    updateFollowUpQuestions();
+                    displayQuestions();
+                    showMessage('✅ ייבוא בהצלחה!', 'success');
+                } catch (error) {
+                    showMessage('❌ שגיאה בקובץ', 'error');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function showMessage(text, type) {
+            const msg = document.getElementById('message');
+            msg.textContent = text;
+            msg.className = `message show ${type}`;
+            setTimeout(() => msg.classList.remove('show'), 4000);
+        }
+
+        loadData();
+    </script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# מכין השאלות - דרישות מערכת
+# (אופציונלי - רק אם משתמש בשרת Python)
+
+# Python version: 3.6 or higher
+# No external packages required!
+
+# Note: This application is self-contained HTML/CSS/JavaScript
+# It requires no Python packages, only Python's built-in http.server module
+
+# להפעלת שרת:
+# python -m http.server 8000
+
+# או בMac/Linux:
+# python3 -m http.server 8000

@@ -47,5 +47,21 @@
     "required": true,
     "createdAt": "2026-06-19T14:24:09.806927",
     "createdBy": "550e8400-e29b-41d4-a716-446655440000"
+  },
+  {
+    "questionId": "41d003b0-2a66-4d9e-a8eb-f5b5aa50c156",
+    "text": "היי",
+    "categoryId": "cat-003",
+    "type": "multiple",
+    "options": [
+      "א",
+      "ב",
+      "ג"
+    ],
+    "required": true,
+    "dateCalendar": "both",
+    "language": "he",
+    "createdAt": "2026-06-21T22:00:26.829225",
+    "createdBy": "550e8400-e29b-41d4-a716-446655440000"
   }
 ]

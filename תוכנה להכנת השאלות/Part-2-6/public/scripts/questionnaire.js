@@ -219,10 +219,8 @@ class Questionnaire {
                 this.renderTextInput(answerArea, question, false);
         }
 
-        // Render importance scale if needed
-        if (question.hasImportanceRating) {
-            this.renderImportanceScale(answerArea, question);
-        }
+        // Render importance scale for every question (0-10)
+        this.renderImportanceScale(answerArea, question);
     }
 
     renderTextInput(container, question, isLong) {
@@ -468,24 +466,28 @@ class Questionnaire {
     renderImportanceScale(container, question) {
         const savedImportance = this.importance[question.id] || '';
 
-        let html = '<div style="margin-top: 1.5rem;"><label style="display: block; margin-bottom: 0.5rem;">חשיבות:</label>';
-        html += '<div class="importance-group">';
+        let html = '<div style="margin-top: 1.5rem;">';
+        html += '<label style="display: block; margin-bottom: 0.5rem; font-weight: bold;">דרגת חשיבות: <span style="font-weight:normal; color:#888;">(0 = ללא חשיבות, 10 = חשוב מאוד)</span></label>';
+        html += '<div class="importance-group" style="flex-wrap: wrap;">';
 
-        for (let i = 1; i <= 5; i++) {
-            const isSelected = savedImportance == i ? 'selected' : '';
+        for (let i = 0; i <= 10; i++) {
+            const isSelected = savedImportance !== '' && savedImportance == i ? 'selected' : '';
             html += `
                 <button
                     type="button"
                     class="importance-btn ${isSelected}"
                     data-importance="${i}"
                     onclick="return false;"
+                    style="min-width: 36px; padding: 0.3rem 0.5rem;"
                 >
                     ${i}
                 </button>
             `;
         }
 
-        html += '</div></div>';
+        html += '</div>';
+        html += `<div class="importance-validation" data-qid="${question.id}" style="color: #ef4444; font-size: 0.85rem; margin-top: 0.3rem; display: none;">⚠️ חובה לבחור דרגת חשיבות</div>`;
+        html += '</div>';
         // Use insertAdjacentHTML (not innerHTML +=) so existing inputs keep their event listeners
         container.insertAdjacentHTML('beforeend', html);
 
@@ -543,6 +545,13 @@ class Questionnaire {
 
         if (question.required && !this.isCurrentQuestionAnswered()) {
             this.showError('בבקשה מלא את השאלה לפני המעבר לשאלה הבאה');
+            return;
+        }
+
+        if (this.importance[question.id] === undefined || this.importance[question.id] === '') {
+            const valDiv = document.querySelector(`.importance-validation[data-qid="${question.id}"]`);
+            if (valDiv) valDiv.style.display = 'block';
+            this.showError('בבקשה בחר דרגת חשיבות לשאלה זו');
             return;
         }
 

@@ -1,0 +1,19 @@
+[
+  {
+    "fileId": "512868bb-d42e-4568-8386-a073f426f74f",
+    "candidateId": "0f24f120-d01b-4106-9084-f014851ae89b",
+    "filename": "test.txt",
+    "originalName": "test.txt",
+    "storedAs": "0f24f120-d01b-4106-9084-f014851ae89b/512868bb-d42e-4568-8386-a073f426f74f.txt",
+    "type": "document",
+    "mimeType": "text/plain",
+    "size": 5,
+    "visibility": {
+      "level": "private",
+      "allowedUserTypes": [],
+      "allowedUserIds": []
+    },
+    "uploadedBy": "550e8400-e29b-41d4-a716-446655440000",
+    "uploadedAt": "2026-06-21T14:58:00.187645"
+  }
+]

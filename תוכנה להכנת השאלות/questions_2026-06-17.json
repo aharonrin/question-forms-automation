@@ -1,0 +1,468 @@
+{
+  "questions": [
+    {
+      "id": "17817090297303eleywdmk",
+      "text": "שם פרטי",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "אני מחפש מישהו שיודע להעריך את המשפחה שלי ומוכן לשמוע עליהם בחיוב",
+      "allowMultipleAnswers": false,
+      "explanation": "השאלה זו חשובה כדי להבין את עמדתך כלפי משפחתי ושיחזוק את הקשר שלנו",
+      "followUp": "",
+      "metadata": {
+        "maxLength": 50
+      }
+    },
+    {
+      "id": "1781709110436os0fylqwo",
+      "text": "שם משפחה",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "מלל",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "maxLength": 30
+      }
+    },
+    {
+      "id": "17817091305801em5gzj9z",
+      "text": "גיל",
+      "type": "number",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "min": 0,
+        "max": 100
+      }
+    },
+    {
+      "id": "1781709152933y8wup84ct",
+      "text": "עיר מגורים",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "maxLength": 30
+      }
+    },
+    {
+      "id": "1781709168762fxv1y6abu",
+      "text": "כתובת מגורים",
+      "type": "long",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {}
+    },
+    {
+      "id": "1781709199010iie8b4nqa",
+      "text": "מספר בניין",
+      "type": "number",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "min": 0,
+        "max": 500000
+      }
+    },
+    {
+      "id": "17817092482486qaaz7sdb",
+      "text": "כניסה(אם יש)",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": false,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "maxLength": 30
+      }
+    },
+    {
+      "id": "1781709266877eou15xr20",
+      "text": "דירה",
+      "type": "number",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": false,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "min": 0,
+        "max": 100
+      }
+    },
+    {
+      "id": "1781709319061bdrhajb12",
+      "text": "קומה",
+      "type": "number",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "medium",
+      "isRequired": false,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "min": 0,
+        "max": 100
+      }
+    },
+    {
+      "id": "17817093574600c2gv035n",
+      "text": "טלפון בבית",
+      "type": "number",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "min": 0,
+        "max": 1000000000000000
+      }
+    },
+    {
+      "id": "1781709435977cknbq9c3u",
+      "text": "פלאפון",
+      "type": "number",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "min": 0,
+        "max": 10000000000000000
+      }
+    },
+    {
+      "id": "1781709899299jmuyjjtix",
+      "text": "מצב אישי",
+      "type": "multiple",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "options": [
+          "רווק",
+          "רווקה",
+          "גרוש",
+          "גרושה",
+          "חלוצה",
+          "אלמנה",
+          "אלמן"
+        ]
+      }
+    },
+    {
+      "id": "1781709959989xfjy80nfl",
+      "text": "מעמד",
+      "type": "multiple",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "options": [
+          "כהן",
+          "לוי",
+          "ישראל",
+          "גר",
+          "פסול חיתון"
+        ]
+      }
+    },
+    {
+      "id": "1781709989459jacbbnagi",
+      "text": "האם אתה יכול לשאת גרושה או חלוצה?",
+      "type": "multiple",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "metadata": {
+        "options": [
+          "כן",
+          "לא"
+        ]
+      }
+    },
+    {
+      "id": "1781710711954dy4kn4qgy",
+      "number": 1,
+      "text": "שם האבא",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "father_name",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955dttgdwzy2",
+      "number": 2,
+      "text": "שם האמא",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "mother_name",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955es49aijdu",
+      "number": 3,
+      "text": "שם הסבא (אב האבא)",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "grandfather_name",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955d8xwff7fs",
+      "number": 4,
+      "text": "שם הסבתא (אם האבא)",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "grandmother_name",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955rxa5osulm",
+      "number": 5,
+      "text": "שם הסבא (אב האמא)",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "grandfather_name",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955m057ys7k0",
+      "number": 6,
+      "text": "שם הסבתא (אם האמא)",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "grandmother_name",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955ukd08cshu",
+      "number": 7,
+      "text": "ארץ מוצא אבי האבא",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "17817107119551c47oxacp",
+      "number": 8,
+      "text": "ארץ מוצא אם האבא",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "178171071195576wbn0bwo",
+      "number": 9,
+      "text": "ארץ מוצא אבי האמא",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    },
+    {
+      "id": "1781710711955h56xtybuf",
+      "number": 10,
+      "text": "ארץ מוצא אם האמא",
+      "type": "short",
+      "categoryId": "17817090024442a158lvyd",
+      "importance": "high",
+      "isRequired": true,
+      "metadata": {
+        "maxLength": 50
+      },
+      "acceptableAnswers": "",
+      "allowMultipleAnswers": false,
+      "explanation": "",
+      "followUp": "",
+      "titleTag": "",
+      "importanceRating": {
+        "level": "high",
+        "score": 5
+      }
+    }
+  ],
+  "categories": [
+    {
+      "id": "17817089639205pax9ja3e",
+      "name": "כללי",
+      "color": "#85c1e9"
+    },
+    {
+      "id": "1781708963921efc0usiu9",
+      "name": "אישיות",
+      "color": "#abebc6"
+    },
+    {
+      "id": "178170896392108bn42lh3",
+      "name": "משפחה",
+      "color": "#f5b7b1"
+    },
+    {
+      "id": "17817090024442a158lvyd",
+      "name": "פרטים אישיים",
+      "color": "#85c1e9"
+    }
+  ],
+  "exportDate": "17.6.2026, 11:39:05"
+}
