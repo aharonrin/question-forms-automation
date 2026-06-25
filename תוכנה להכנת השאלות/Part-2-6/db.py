@@ -87,6 +87,138 @@ def save_uploads_meta(v):               _save('uploads_meta', v)
 
 
 # ──────────────────────────────────────────────
+#  Permissions registry  (data-driven, user-editable)
+# ──────────────────────────────────────────────
+#  Each permission: {key, label, category, protected}
+#  protected=True  → referenced directly by code; cannot be deleted via the UI.
+#  protected=False → planning/placeholder permission; the admin may add/remove freely.
+
+PERMISSION_CATEGORIES = {
+    'users':           'מערכת משתמשים',
+    'question_builder':'מכין השאלות',
+    'questionnaire':   'שאלון',
+    'recommendations': 'המלצות והערות',
+    'matching':        'התאמות',
+    'candidates':      'מועמדים וסטטוסים',
+    'security':        'אבטחה והרשאות-על',
+    'general':         'כללי',
+}
+
+def _perm(key, label, category, protected=False):
+    return {'key': key, 'label': label, 'category': category, 'protected': protected}
+
+DEFAULT_PERMISSIONS = [
+    # ---- existing 30 (protected: referenced by code) ----
+    _perm('create_user',              'יצירת משתמש',                 'users', True),
+    _perm('edit_user_info',           'עריכת פרטי משתמש',            'users', True),
+    _perm('approve_user_info',        'אישור פרטי משתמש',            'users', True),
+    _perm('upload_files',             'העלאת קבצים',                 'users', True),
+    _perm('view_public_profile',      'צפייה בפרופיל ציבורי',        'users', True),
+    _perm('view_private_profile',     'צפייה בפרופיל פרטי',          'users', True),
+    _perm('view_medical_data',        'צפייה בנתונים רפואיים',       'users', True),
+    _perm('manage_file_permissions',  'ניהול הרשאות קבצים',          'users', True),
+    _perm('add_question',             'הוספת שאלות',                 'question_builder', True),
+    _perm('approve_question',         'אישור שאלות',                 'question_builder', True),
+    _perm('add_categories',           'הוספת קטגוריות',              'question_builder', True),
+    _perm('approve_categories',       'אישור קטגוריות',              'question_builder', True),
+    _perm('view_candidate_answers',   'צפייה בתשובות מועמד',         'questionnaire', True),
+    _perm('add_recommendation',       'הוספת המלצה',                 'recommendations', True),
+    _perm('approve_recommendation',   'אישור המלצה',                 'recommendations', True),
+    _perm('add_note',                 'הוספת הערה',                  'recommendations', True),
+    _perm('approve_note',             'אישור הערה',                  'recommendations', True),
+    _perm('approve_note_to_candidate','אישור הערה למועמד',           'recommendations', True),
+    _perm('view_other_users_notes',   'צפייה בהערות משתמשים',        'recommendations', True),
+    _perm('request_private_match',    'בקשת התאמה פרטית',            'matching', True),
+    _perm('request_group_match',      'בקשת התאמה קבוצתית',          'matching', True),
+    _perm('send_offers',              'שליחת הצעות',                 'matching', True),
+    _perm('add_candidate',            'הוספת מועמד',                 'candidates', True),
+    _perm('approve_candidate_status', 'אישור סטטוס מועמד',           'candidates', True),
+    _perm('change_candidate_status',  'שינוי סטטוס מועמד',           'candidates', True),
+    _perm('search_relatives',         'חיפוש קרובי משפחה',           'candidates', True),
+    _perm('mark_forbidden_marriage',  'סימון כפסול חיתון',           'candidates', True),
+    _perm('unmark_forbidden_marriage','ביטול סימון כפסול חיתון',      'candidates', True),
+    _perm('change_password',          'שינוי סיסמא',                 'general', True),
+    _perm('view_action_history',      'צפייה בהיסטוריה',             'general', True),
+
+    # ---- new, from requirements parts 1–3 (not yet referenced in code → deletable) ----
+    # part 1 — users
+    _perm('change_user_status',       'קביעת/שינוי סטטוס משתמש',     'users'),
+    _perm('search_users',             'חיפוש משתמש',                 'users'),
+    _perm('manage_user_groups',       'ניהול קבוצת משתמשים',         'users'),
+    _perm('manage_user_types',        'ניהול סוגי משתמש',            'users'),
+    _perm('manage_required_fields',   'ניהול שדות חובה לכל סוג משתמש','users'),
+    _perm('assign_user_permissions',  'הקצאת הרשאות למשתמש/סוג',      'users'),
+    _perm('mark_medical_file',        'סימון משתמש כתיק רפואי',       'users'),
+    _perm('mark_rabbinical',          'סימון כמועמד רבני',           'users'),
+    # part 2 — question builder
+    _perm('access_question_builder',  'גישה למכין השאלות',           'question_builder'),
+    _perm('edit_question',            'עריכת שאלה',                  'question_builder'),
+    _perm('delete_question',          'מחיקת שאלה',                  'question_builder'),
+    _perm('search_questions',         'חיפוש שאלות',                 'question_builder'),
+    _perm('edit_category',            'עריכת קטגוריה',               'question_builder'),
+    _perm('delete_category',          'מחיקת קטגוריה',               'question_builder'),
+    _perm('manage_answer_types',      'ניהול סוגי תשובה',            'question_builder'),
+    _perm('manage_question_fields',   'ניהול שדות שאלה מותאמים',      'question_builder'),
+    _perm('manage_qb_permissions',    'ניהול הרשאות מכין השאלות',     'question_builder'),
+    # part 3 — questionnaire
+    _perm('edit_questionnaire_flow',  'עריכת סדר/הסתעפות השאלון',     'questionnaire'),
+    _perm('manage_questionnaire_categories','ניהול קטגוריות דירוג בשאלון','questionnaire'),
+    _perm('fill_questionnaire',       'מילוי השאלון',                'questionnaire'),
+    _perm('rate_importance',          'דירוג חשיבות מצד הנשאל',       'questionnaire'),
+    _perm('view_question_attachments','צפייה בקבצים מצורפים לשאלה',   'questionnaire'),
+    _perm('set_answer_visibility',    'סימון נראות תשובה',           'questionnaire'),
+    _perm('manage_questionnaire_permissions','ניהול הרשאות השאלון',   'questionnaire'),
+    # security / cross-cutting
+    _perm('export_data',              'הוצאת מידע מהמערכת',           'security'),
+    _perm('export_via_email',         'הוצאת מידע — מייל',            'security'),
+    _perm('export_via_print',         'הוצאת מידע — הדפסה',           'security'),
+    _perm('export_via_file',          'הוצאת מידע — קובץ/USB',        'security'),
+    _perm('export_via_messaging',     'הוצאת מידע — הודעות (וואטסאפ)','security'),
+    _perm('manage_export_permissions','ניהול הרשאות הוצאת מידע',      'security'),
+    _perm('manage_visibility_groups', 'ניהול קבוצות נראות',          'security'),
+    _perm('add_permission_types',     'הוספת סוגי הרשאות',           'security'),
+    _perm('manage_system_parts',      'הוספת חלקים למערכת',          'security'),
+]
+
+def load_permissions():                 return _load('permissions', DEFAULT_PERMISSIONS)
+def save_permissions(v):                _save('permissions', v)
+
+def ensure_permissions_seed():
+    """Persist the default permission catalog on first run only.
+    After that the catalog is user-editable and never overwritten."""
+    conn = _get_conn()
+    if not conn.execute("SELECT 1 FROM store WHERE key='permissions'").fetchone():
+        _save('permissions', DEFAULT_PERMISSIONS)
+        print(f"✅ Permissions catalog seeded ({len(DEFAULT_PERMISSIONS)} permissions)")
+
+
+# ──────────────────────────────────────────────
+#  Visibility groups  (named audiences, user-editable)
+# ──────────────────────────────────────────────
+#  Each group decides WHO — besides the content owner and the main admin
+#  (who always have access) — may view content tagged with this group.
+#  {id, name, description, everyone(bool), audienceTypes[userType...], audienceUsers[userId...], system(bool)}
+
+DEFAULT_VISIBILITY_GROUPS = [
+    {'id': 'vg_private',  'name': 'פרטי',          'description': 'רק המשתמש ומנהל המערכת הראשי',
+     'everyone': False, 'audienceTypes': [],                                   'audienceUsers': [], 'system': True},
+    {'id': 'vg_partial',  'name': 'ציבורי חלקי',    'description': 'המשתמש, המנהל, ושדכנים/מנהלים',
+     'everyone': False, 'audienceTypes': ['admin', 'matchmaker', 'medical_matchmaker'], 'audienceUsers': [], 'system': True},
+    {'id': 'vg_public',   'name': 'ציבורי מלא',     'description': 'גלוי לכל המשתמשים',
+     'everyone': True,  'audienceTypes': [],                                   'audienceUsers': [], 'system': True},
+]
+
+def load_visibility_groups():           return _load('visibility_groups', DEFAULT_VISIBILITY_GROUPS)
+def save_visibility_groups(v):          _save('visibility_groups', v)
+
+def ensure_visibility_groups_seed():
+    conn = _get_conn()
+    if not conn.execute("SELECT 1 FROM store WHERE key='visibility_groups'").fetchone():
+        _save('visibility_groups', DEFAULT_VISIBILITY_GROUPS)
+        print(f"✅ Visibility groups seeded ({len(DEFAULT_VISIBILITY_GROUPS)} groups)")
+
+
+# ──────────────────────────────────────────────
 #  One-time migration from existing JSON files
 # ──────────────────────────────────────────────
 

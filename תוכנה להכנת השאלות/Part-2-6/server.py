@@ -43,11 +43,15 @@ from db import (
     load_candidate_default_permissions, save_candidate_default_permissions,
     load_field_visibility_defaults, save_field_visibility_defaults,
     load_uploads_meta, save_uploads_meta,
+    load_permissions, save_permissions, ensure_permissions_seed,
+    load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
 )
 
 # Run migration on every startup (safe to call repeatedly — skips already-imported keys)
 migrate_json_to_db()
+ensure_permissions_seed()        # seed the permission catalog on first run (then user-editable)
+ensure_visibility_groups_seed()  # seed default visibility groups on first run (then user-editable)
 
 # ==================== DATA MANAGEMENT ====================
 
@@ -552,6 +556,243 @@ def update_user_permissions(user_id):
     except Exception as e:
         print(f'Update permissions error: {e}')
         return jsonify({'error': 'שגיאה בעדכון הרשאות'}), 500
+
+# ==================== PERMISSIONS CATALOG (data-driven) ====================
+
+import re as _re
+
+def _can_manage_permissions(payload):
+    """Who may edit the permission catalog itself."""
+    return has_permission(payload, 'add_permission_types')  # main_admin always passes
+
+@app.route('/api/permissions', methods=['GET'])
+def get_permissions_catalog():
+    """List all permissions in the catalog (for the permission editor and the manager)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        from db import PERMISSION_CATEGORIES
+        return jsonify({'permissions': load_permissions(), 'categories': PERMISSION_CATEGORIES})
+    except Exception as e:
+        print(f'Get permissions catalog error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת הרשאות'}), 500
+
+@app.route('/api/permissions', methods=['POST'])
+def add_permission():
+    """Add a new permission to the catalog."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not _can_manage_permissions(payload):
+            return jsonify({'error': 'אין לך הרשאה לנהל הרשאות'}), 403
+
+        data = request.get_json() or {}
+        key = (data.get('key') or '').strip().lower()
+        label = (data.get('label') or '').strip()
+        category = (data.get('category') or 'general').strip()
+
+        if not key or not label:
+            return jsonify({'error': 'חובה למלא מפתח ותווית'}), 400
+        if not _re.match(r'^[a-z][a-z0-9_]{2,}$', key):
+            return jsonify({'error': 'מפתח חייב להיות באנגלית קטנה, מספרים וקו תחתון (לפחות 3 תווים)'}), 400
+
+        perms = load_permissions()
+        if any(p['key'] == key for p in perms):
+            return jsonify({'error': 'מפתח הרשאה כבר קיים'}), 409
+
+        perms.append({'key': key, 'label': label, 'category': category, 'protected': False})
+        save_permissions(perms)
+        print(f'✅ Permission added: {key}')
+        return jsonify({'success': True, 'message': 'הרשאה נוספה', 'permission': {'key': key, 'label': label, 'category': category, 'protected': False}})
+    except Exception as e:
+        print(f'Add permission error: {e}')
+        return jsonify({'error': 'שגיאה בהוספת הרשאה'}), 500
+
+@app.route('/api/permissions/<key>', methods=['PUT'])
+def edit_permission(key):
+    """Edit a permission's label/category (the key itself is immutable)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not _can_manage_permissions(payload):
+            return jsonify({'error': 'אין לך הרשאה לנהל הרשאות'}), 403
+
+        data = request.get_json() or {}
+        perms = load_permissions()
+        perm = next((p for p in perms if p['key'] == key), None)
+        if not perm:
+            return jsonify({'error': 'הרשאה לא נמצאה'}), 404
+
+        if 'label' in data and data['label'].strip():
+            perm['label'] = data['label'].strip()
+        if 'category' in data and data['category'].strip():
+            perm['category'] = data['category'].strip()
+        save_permissions(perms)
+        print(f'✅ Permission edited: {key}')
+        return jsonify({'success': True, 'message': 'הרשאה עודכנה', 'permission': perm})
+    except Exception as e:
+        print(f'Edit permission error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון הרשאה'}), 500
+
+@app.route('/api/permissions/<key>', methods=['DELETE'])
+def delete_permission(key):
+    """Delete a permission from the catalog (protected ones are blocked).
+    Also strips the permission from every user so nothing dangles."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not _can_manage_permissions(payload):
+            return jsonify({'error': 'אין לך הרשאה לנהל הרשאות'}), 403
+
+        perms = load_permissions()
+        perm = next((p for p in perms if p['key'] == key), None)
+        if not perm:
+            return jsonify({'error': 'הרשאה לא נמצאה'}), 404
+        if perm.get('protected'):
+            return jsonify({'error': 'לא ניתן למחוק הרשאת מערכת מוגנת'}), 400
+
+        perms = [p for p in perms if p['key'] != key]
+        save_permissions(perms)
+
+        # strip from all users so no stale references remain
+        users = load_users()
+        changed = False
+        for u in users:
+            if isinstance(u.get('permissions'), list) and key in u['permissions']:
+                u['permissions'] = [p for p in u['permissions'] if p != key]
+                changed = True
+        if changed:
+            save_users(users)
+
+        print(f'✅ Permission deleted: {key}')
+        return jsonify({'success': True, 'message': 'הרשאה נמחקה'})
+    except Exception as e:
+        print(f'Delete permission error: {e}')
+        return jsonify({'error': 'שגיאה במחיקת הרשאה'}), 500
+
+# ==================== VISIBILITY GROUPS (named audiences) ====================
+
+def viewer_can_see_group(group, viewer_payload, owner_id):
+    """Resolve whether a viewer may see content tagged with a visibility group.
+    Owner and main_admin always pass. (Ready for use once content is tagged.)"""
+    if not viewer_payload:
+        return False
+    if viewer_payload.get('userType') == 'main_admin':
+        return True
+    if owner_id and viewer_payload.get('userId') == owner_id:
+        return True
+    if not group:
+        return False
+    if group.get('everyone'):
+        return True
+    if viewer_payload.get('userType') in (group.get('audienceTypes') or []):
+        return True
+    if viewer_payload.get('userId') in (group.get('audienceUsers') or []):
+        return True
+    return False
+
+@app.route('/api/visibility-groups', methods=['GET'])
+def get_visibility_groups():
+    """List visibility groups (any authenticated user — needed to assign/resolve)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify({'groups': load_visibility_groups()})
+    except Exception as e:
+        print(f'Get visibility groups error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת קבוצות נראות'}), 500
+
+@app.route('/api/visibility-groups', methods=['POST'])
+def add_visibility_group():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_visibility_groups'):
+            return jsonify({'error': 'אין לך הרשאה לנהל קבוצות נראות'}), 403
+
+        data = request.get_json() or {}
+        name = (data.get('name') or '').strip()
+        if not name:
+            return jsonify({'error': 'חובה למלא שם לקבוצה'}), 400
+
+        groups = load_visibility_groups()
+        new_group = {
+            'id': 'vg_' + uuid4().hex[:8],
+            'name': name,
+            'description': (data.get('description') or '').strip(),
+            'everyone': bool(data.get('everyone')),
+            'audienceTypes': data.get('audienceTypes') or [],
+            'audienceUsers': data.get('audienceUsers') or [],
+            'system': False,
+        }
+        groups.append(new_group)
+        save_visibility_groups(groups)
+        print(f'✅ Visibility group added: {new_group["id"]} ({name})')
+        return jsonify({'success': True, 'message': 'קבוצת נראות נוספה', 'group': new_group})
+    except Exception as e:
+        print(f'Add visibility group error: {e}')
+        return jsonify({'error': 'שגיאה בהוספת קבוצת נראות'}), 500
+
+@app.route('/api/visibility-groups/<group_id>', methods=['PUT'])
+def edit_visibility_group(group_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_visibility_groups'):
+            return jsonify({'error': 'אין לך הרשאה לנהל קבוצות נראות'}), 403
+
+        data = request.get_json() or {}
+        groups = load_visibility_groups()
+        group = next((g for g in groups if g['id'] == group_id), None)
+        if not group:
+            return jsonify({'error': 'קבוצה לא נמצאה'}), 404
+
+        if 'name' in data and data['name'].strip():
+            group['name'] = data['name'].strip()
+        if 'description' in data:
+            group['description'] = (data['description'] or '').strip()
+        if 'everyone' in data:
+            group['everyone'] = bool(data['everyone'])
+        if 'audienceTypes' in data:
+            group['audienceTypes'] = data['audienceTypes'] or []
+        if 'audienceUsers' in data:
+            group['audienceUsers'] = data['audienceUsers'] or []
+        save_visibility_groups(groups)
+        print(f'✅ Visibility group edited: {group_id}')
+        return jsonify({'success': True, 'message': 'קבוצת נראות עודכנה', 'group': group})
+    except Exception as e:
+        print(f'Edit visibility group error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון קבוצת נראות'}), 500
+
+@app.route('/api/visibility-groups/<group_id>', methods=['DELETE'])
+def delete_visibility_group(group_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_visibility_groups'):
+            return jsonify({'error': 'אין לך הרשאה לנהל קבוצות נראות'}), 403
+
+        groups = load_visibility_groups()
+        group = next((g for g in groups if g['id'] == group_id), None)
+        if not group:
+            return jsonify({'error': 'קבוצה לא נמצאה'}), 404
+        if group.get('system'):
+            return jsonify({'error': 'לא ניתן למחוק קבוצת ברירת מחדל'}), 400
+
+        save_visibility_groups([g for g in groups if g['id'] != group_id])
+        print(f'✅ Visibility group deleted: {group_id}')
+        return jsonify({'success': True, 'message': 'קבוצת נראות נמחקה'})
+    except Exception as e:
+        print(f'Delete visibility group error: {e}')
+        return jsonify({'error': 'שגיאה במחיקת קבוצת נראות'}), 500
 
 # ==================== QUESTIONS & CATEGORIES ====================
 

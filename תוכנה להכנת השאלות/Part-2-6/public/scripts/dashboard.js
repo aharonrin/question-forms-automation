@@ -140,79 +140,63 @@ class Dashboard {
         `;
     }
 
+    // Single declarative source of truth for what each user can reach.
+    // Drives BOTH the side menu and the personalised home dashboard, so a
+    // user only ever sees what they actually have access to (nothing else).
+    getMenuItems() {
+        const user = auth.getUser();
+        const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
+        const isMain = user.userType === 'main_admin';
+
+        const ALL = [
+            { id: 'home',            icon: '🏠', label: T('nav_home'),            always: true },
+            { id: 'profile',         icon: '👤', label: T('nav_profile'),         always: true },
+            { id: 'change-password', icon: '🔐', label: T('nav_change_password'), always: true },
+            { id: 'users',           icon: '👥', label: T('nav_users'),           perms: ['create_user', 'search_users', 'assign_user_permissions', 'manage_user_groups', 'manage_user_types'] },
+            { id: 'categories',      icon: '📁', label: T('nav_categories'),      perms: ['add_categories', 'edit_category', 'approve_categories'] },
+            { id: 'questions',       icon: '❓', label: T('nav_questions'),       perms: ['add_question', 'edit_question', 'approve_question', 'access_question_builder'] },
+            { id: 'candidates',      icon: '👫', label: T('nav_candidates'),      perms: ['add_candidate', 'view_public_profile', 'view_private_profile'] },
+            { id: 'matches',         icon: '💑', label: T('nav_matches'),         perms: ['request_group_match', 'request_private_match', 'send_offers'] },
+            { id: 'archive',         icon: '🏛️', label: T('nav_archive'),         perms: ['change_candidate_status', 'approve_candidate_status'] },
+            { id: 'visibility-groups', icon: '👁️', label: T('nav_visibility_groups'), perms: ['manage_visibility_groups'] },
+            { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
+            { id: 'statistics',      icon: '📊', label: T('nav_statistics'),      mainAdminOnly: true },
+            { id: 'settings',        icon: '⚙️', label: T('nav_settings'),        mainAdminOnly: true },
+            // candidate self-service
+            { id: 'my-profile',      icon: '🪪', label: T('nav_my_profile'),      userTypes: ['candidate'] },
+            { id: 'questionnaire',   icon: '📝', label: T('nav_questionnaire'),   userTypes: ['candidate'] },
+            { id: 'offers',          icon: '💌', label: T('nav_offers'),          userTypes: ['candidate'] },
+        ];
+
+        return ALL.filter(item => {
+            if (item.always) return true;
+            if (item.mainAdminOnly) return isMain;
+            if (isMain) return true;  // main admin reaches everything
+            if (item.userTypes && !item.userTypes.includes(user.userType)) return false;
+            if (item.perms) return item.perms.some(p => auth.hasPermission(p));
+            return !!item.userTypes;  // user-type-gated item, already matched above
+        });
+    }
+
     buildNavigation() {
         const navMenu = document.getElementById('navMenu');
-        const user = auth.getUser();
+        if (!navMenu) return;
         const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
 
         navMenu.innerHTML = `<h3>${T('menu')}</h3>`;
-
-        // Common menu items
-        const menuItems = [
-            { id: 'home', label: T('nav_home'), show: true },
-            { id: 'profile', label: T('nav_profile'), show: true },
-            { id: 'change-password', label: T('nav_change_password'), show: true }
-        ];
-
-        // Admin menus
-        if (['main_admin', 'admin'].includes(user.userType)) {
-            menuItems.push(
-                { id: 'users', label: T('nav_users'), show: auth.hasPermission('create_user') },
-                { id: 'categories', label: T('nav_categories'), show: auth.hasPermission('add_categories') },
-                { id: 'questions', label: T('nav_questions'), show: auth.hasPermission('add_question') },
-                { id: 'archive', label: T('nav_archive'), show: true }
-            );
-        }
-
-        // Matchmaker menus
-        if (['matchmaker', 'main_admin', 'admin'].includes(user.userType)) {
-            menuItems.push(
-                { id: 'candidates', label: T('nav_candidates'), show: auth.hasPermission('add_candidate') },
-                { id: 'matches', label: T('nav_matches'), show: auth.hasPermission('request_group_match') }
-            );
-        }
-
-        // Candidate menus
-        if (user.userType === 'candidate') {
-            menuItems.push(
-                { id: 'my-profile', label: T('nav_my_profile'), show: true },
-                { id: 'questionnaire', label: T('nav_questionnaire'), show: true },
-                { id: 'offers', label: T('nav_offers'), show: true }
-            );
-        }
-
-        // Medical users menus
-        if (['medical_matchmaker', 'medical_expert'].includes(user.userType)) {
-            menuItems.push(
-                { id: 'candidates', label: T('nav_candidates'), show: auth.hasPermission('add_candidate') || auth.hasPermission('view_public_profile') },
-                { id: 'matches', label: T('nav_matches'), show: auth.hasPermission('request_group_match') || auth.hasPermission('request_private_match') }
-            );
-        }
-
-        // Back-office
-        if (user.userType === 'main_admin') {
-            menuItems.push(
-                { id: 'statistics', label: T('nav_statistics'), show: true },
-                { id: 'settings', label: T('nav_settings'), show: true }
-            );
-        }
-
         const nav = document.createElement('ul');
-        menuItems.forEach(item => {
-            if (item.show) {
-                const li = document.createElement('li');
-                const a = document.createElement('a');
-                a.href = '#';
-                a.textContent = item.label;
-                a.onclick = (e) => {
-                    e.preventDefault();
-                    this.switchView(item.id);
-                };
-                li.appendChild(a);
-                nav.appendChild(li);
-            }
+        this.getMenuItems().forEach(item => {
+            const li = document.createElement('li');
+            const a = document.createElement('a');
+            a.href = '#';
+            a.textContent = item.label;
+            a.onclick = (e) => {
+                e.preventDefault();
+                this.switchView(item.id);
+            };
+            li.appendChild(a);
+            nav.appendChild(li);
         });
-
         navMenu.appendChild(nav);
     }
 
@@ -262,6 +246,12 @@ class Dashboard {
             case 'settings':
                 this.showSettingsView();
                 break;
+            case 'permissions':
+                this.showPermissionsManager();
+                break;
+            case 'visibility-groups':
+                this.showVisibilityGroupsManager();
+                break;
             case 'my-profile':
                 this.showMyCandidateProfile();
                 break;
@@ -284,14 +274,29 @@ class Dashboard {
         const contentContainer = document.getElementById('contentContainer');
         const user = auth.getUser();
 
+        // Personalised landing: cards only for the sections this user can reach.
+        const cards = this.getMenuItems()
+            .filter(i => i.id !== 'home')
+            .map(i => {
+                const title = (i.label || '').replace(/^[^\p{L}]+/u, '').trim() || i.label;
+                return `
+                    <div onclick="dashboard.switchView('${i.id}')" tabindex="0"
+                         onkeydown="if(event.key==='Enter')dashboard.switchView('${i.id}')"
+                         style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.2rem; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.06); transition:.15s;"
+                         onmouseover="this.style.boxShadow='0 6px 18px rgba(118,75,162,.18)'; this.style.transform='translateY(-2px)';"
+                         onmouseout="this.style.boxShadow='0 1px 3px rgba(0,0,0,.06)'; this.style.transform='none';">
+                        <div style="font-size:2.2rem; line-height:1;">${i.icon || '▫️'}</div>
+                        <div style="font-weight:700; margin-top:.5rem; color:#333;">${title}</div>
+                    </div>`;
+            }).join('');
+
         contentContainer.innerHTML = `
             <div class="card">
-                <h2>${this.t('welcome')}</h2>
-                <p>${user.profile?.firstName || user.username}!</p>
-                <hr>
-                <p><strong>${this.t('role')}:</strong> ${this.getUserTypeLabel(user.userType)}</p>
-                <p><strong>${this.t('username')}:</strong> ${user.username}</p>
-                <p><strong>${this.t('permissions')}:</strong> ${user.permissions?.length || 0}</p>
+                <h2>${this.t('welcome')}, ${user.profile?.firstName || user.username}!</h2>
+                <p style="color:#666; margin:0;"><strong>${this.t('role')}:</strong> ${this.getUserTypeLabel(user.userType)}</p>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:1rem; margin-top:1rem;">
+                ${cards}
             </div>
         `;
     }
@@ -679,54 +684,32 @@ class Dashboard {
         const contentContainer = document.getElementById('contentContainer');
         contentContainer.innerHTML = '<p>📋 טוען...</p>';
 
-        const ALL_PERMISSIONS = [
-            { key: 'create_user',               label: 'יצירת משתמש' },
-            { key: 'change_password',            label: 'שינוי סיסמא' },
-            { key: 'edit_user_info',             label: 'עריכת פרטי משתמש' },
-            { key: 'approve_user_info',          label: 'אישור פרטי משתמש' },
-            { key: 'add_categories',             label: 'הוספת קטגוריות' },
-            { key: 'approve_categories',         label: 'אישור קטגוריות' },
-            { key: 'add_question',               label: 'הוספת שאלות' },
-            { key: 'approve_question',           label: 'אישור שאלות' },
-            { key: 'add_candidate',              label: 'הוספת מועמד' },
-            { key: 'approve_candidate_status',   label: 'אישור סטטוס מועמד' },
-            { key: 'change_candidate_status',    label: 'שינוי סטטוס מועמד' },
-            { key: 'add_recommendation',         label: 'הוספת המלצה' },
-            { key: 'approve_recommendation',     label: 'אישור המלצה' },
-            { key: 'add_note',                   label: 'הוספת הערה' },
-            { key: 'approve_note',               label: 'אישור הערה' },
-            { key: 'approve_note_to_candidate',  label: 'אישור הערה למועמד' },
-            { key: 'view_action_history',        label: 'צפייה בהיסטוריה' },
-            { key: 'view_other_users_notes',     label: 'צפייה בהערות משתמשים' },
-            { key: 'view_candidate_answers',     label: 'צפייה בתשובות מועמד' },
-            { key: 'request_private_match',      label: 'בקשת התאמה פרטית' },
-            { key: 'request_group_match',        label: 'בקשת התאמה קבוצתית' },
-            { key: 'send_offers',                label: 'שליחת הצעות' },
-            { key: 'search_relatives',           label: 'חיפוש קרובי משפחה' },
-            { key: 'mark_forbidden_marriage',    label: 'סימון כפסול חיתון' },
-            { key: 'unmark_forbidden_marriage',  label: 'ביטול סימון כפסול חיתון' },
-            { key: 'view_public_profile',        label: 'צפייה בפרופיל ציבורי' },
-            { key: 'view_private_profile',       label: 'צפייה בפרופיל פרטי' },
-            { key: 'view_medical_data',          label: 'צפייה בנתונים רפואיים' },
-            { key: 'upload_files',               label: 'העלאת קבצים' },
-            { key: 'manage_file_permissions',    label: 'ניהול הרשאות קבצים' },
-        ];
-
         try {
-            const response = await fetch(`/api/users/${userId}`, {
-                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
-            });
+            const [catRes, response] = await Promise.all([
+                fetch('/api/permissions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } }),
+                fetch(`/api/users/${userId}`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })
+            ]);
+            if (!catRes.ok) throw new Error('שגיאה בטעינת קטלוג ההרשאות');
             if (!response.ok) throw new Error('משתמש לא נמצא');
+            const catData = await catRes.json();
+            const ALL_PERMISSIONS = catData.permissions || [];
+            const categories = catData.categories || {};
             const user = await response.json();
             const userPerms = user.permissions || [];
 
-            const checkboxes = ALL_PERMISSIONS.map(p => `
-                <label style="display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0; cursor: pointer;">
-                    <input type="checkbox" name="perm" value="${p.key}" ${userPerms.includes(p.key) ? 'checked' : ''}
-                        style="width: 18px; height: 18px; cursor: pointer;">
-                    <span>${p.label}</span>
-                    <small style="color: #888; font-size: 0.8rem;">(${p.key})</small>
-                </label>
+            // group the catalog by category for a readable layout
+            const byCat = {};
+            ALL_PERMISSIONS.forEach(p => { (byCat[p.category] = byCat[p.category] || []).push(p); });
+            const checkboxes = Object.keys(byCat).map(cat => `
+                <div style="grid-column: 1 / -1; margin: 0.7rem 0 0.2rem; font-weight: 700; color: #764ba2; border-bottom: 1px solid #eee;">${categories[cat] || cat}</div>
+                ${byCat[cat].map(p => `
+                    <label style="display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0; cursor: pointer;">
+                        <input type="checkbox" name="perm" value="${p.key}" ${userPerms.includes(p.key) ? 'checked' : ''}
+                            style="width: 18px; height: 18px; cursor: pointer;">
+                        <span>${p.label}</span>
+                        <small style="color: #888; font-size: 0.8rem;">(${p.key})</small>
+                    </label>
+                `).join('')}
             `).join('');
 
             contentContainer.innerHTML = `
@@ -777,6 +760,232 @@ class Dashboard {
 
     toggleAllPermissions(checked) {
         document.querySelectorAll('input[name="perm"]').forEach(cb => cb.checked = checked);
+    }
+
+    // ===== Permissions catalog manager (data-driven add/edit/delete) =====
+    async showPermissionsManager() {
+        const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
+        const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `<p>📋 ${T('loading')}</p>`;
+        try {
+            const res = await fetch('/api/permissions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (!res.ok) throw new Error('שגיאה בטעינת ההרשאות');
+            const { permissions, categories } = await res.json();
+            this._permCache = permissions;
+
+            const byCat = {};
+            permissions.forEach(p => { (byCat[p.category] = byCat[p.category] || []).push(p); });
+            const catOptions = Object.keys(categories).map(c => `<option value="${c}">${categories[c]}</option>`).join('');
+
+            const groups = Object.keys(byCat).map(cat => `
+                <h3 style="color:#764ba2; margin:1.2rem 0 0.4rem; border-bottom:2px solid #eee; padding-bottom:0.2rem;">
+                    ${categories[cat] || cat} <small style="color:#999; font-weight:400;">(${byCat[cat].length})</small>
+                </h3>
+                <div style="display:grid; gap:0.3rem;">
+                    ${byCat[cat].map(p => `
+                        <div style="display:flex; align-items:center; gap:0.6rem; padding:0.4rem 0.6rem; background:#f9fafb; border-radius:5px;">
+                            <span style="flex:1;">${p.label} <small style="color:#888;">(${p.key})</small></span>
+                            ${p.protected
+                                ? '<span title="הרשאת מערכת מוגנת" style="font-size:0.8rem; color:#999;">🔒 מוגן</span>'
+                                : `<button class="btn-secondary" style="font-size:0.8rem; padding:0.25rem 0.6rem;" onclick="dashboard.editPermission('${p.key}')">✏️ עריכה</button>
+                                   <button class="btn-secondary" style="font-size:0.8rem; padding:0.25rem 0.6rem; background:#dc2626; color:#fff;" onclick="dashboard.deletePermission('${p.key}')">🗑️ מחיקה</button>`}
+                        </div>
+                    `).join('')}
+                </div>
+            `).join('');
+
+            contentContainer.innerHTML = `
+                <div class="card">
+                    <h2>${T('nav_permissions')}</h2>
+                    <p style="color:#555;">סה"כ ${permissions.length} הרשאות. הרשאות מסומנות 🔒 משמשות את הקוד ולא ניתנות למחיקה. שאר ההרשאות ניתנות לעריכה/מחיקה, ותוכל להוסיף חדשות.</p>
+                    <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:6px; margin:1rem 0;">
+                        <h3 style="margin-top:0;">➕ הוספת הרשאה חדשה</h3>
+                        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr auto; gap:0.5rem; align-items:end;">
+                            <div><label style="font-size:0.85rem;">מפתח (אנגלית קטנה)</label><input id="newPermKey" placeholder="לדוגמא: export_to_pdf" style="width:100%;"></div>
+                            <div><label style="font-size:0.85rem;">תווית (תיאור)</label><input id="newPermLabel" placeholder="תיאור ההרשאה" style="width:100%;"></div>
+                            <div><label style="font-size:0.85rem;">קטגוריה</label><select id="newPermCategory" style="width:100%;">${catOptions}</select></div>
+                            <button class="btn-primary" onclick="dashboard.addPermission()">הוסף</button>
+                        </div>
+                        <div id="permManagerMessage" style="margin-top:0.5rem;"></div>
+                    </div>
+                    ${groups}
+                </div>
+            `;
+        } catch (e) {
+            contentContainer.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`;
+        }
+    }
+
+    async addPermission() {
+        const key = document.getElementById('newPermKey').value.trim();
+        const label = document.getElementById('newPermLabel').value.trim();
+        const category = document.getElementById('newPermCategory').value;
+        if (!key || !label) { this.showMessage('חובה למלא מפתח ותווית', 'error', 'permManagerMessage'); return; }
+        try {
+            const res = await fetch('/api/permissions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ key, label, category })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה בהוספה');
+            this.showMessage('✅ הרשאה נוספה בהצלחה', 'success', 'permManagerMessage');
+            setTimeout(() => this.showPermissionsManager(), 800);
+        } catch (e) {
+            this.showMessage(e.message, 'error', 'permManagerMessage');
+        }
+    }
+
+    async editPermission(key) {
+        const perm = (this._permCache || []).find(p => p.key === key);
+        const label = prompt('תווית חדשה להרשאה:', perm ? perm.label : '');
+        if (label === null || !label.trim()) return;
+        try {
+            const res = await fetch(`/api/permissions/${key}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ label: label.trim() })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה בעדכון');
+            this.showPermissionsManager();
+        } catch (e) {
+            alert('❌ ' + e.message);
+        }
+    }
+
+    async deletePermission(key) {
+        if (!confirm(`למחוק את ההרשאה "${key}"? היא תוסר גם מכל המשתמשים שמשויכים אליה.`)) return;
+        try {
+            const res = await fetch(`/api/permissions/${key}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה במחיקה');
+            this.showPermissionsManager();
+        } catch (e) {
+            alert('❌ ' + e.message);
+        }
+    }
+
+    // ===== Visibility groups manager (named audiences) =====
+    async showVisibilityGroupsManager() {
+        const T = (k) => this.t(k);
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>📋 ${T('loading')}</p>`;
+        try {
+            const res = await fetch('/api/visibility-groups', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (!res.ok) throw new Error('שגיאה בטעינת קבוצות נראות');
+            const { groups } = await res.json();
+            this._vgCache = groups;
+            const USER_TYPES = ['admin', 'matchmaker', 'medical_matchmaker', 'medical_expert', 'recommender', 'candidate'];
+
+            const summary = (g) => g.everyone
+                ? '🌍 כל המשתמשים'
+                : ((g.audienceTypes && g.audienceTypes.length)
+                    ? g.audienceTypes.map(t => this.getUserTypeLabel(t)).join(', ')
+                    : '🔒 רק המשתמש והמנהל הראשי');
+
+            const list = groups.map(g => `
+                <div style="display:flex; align-items:center; gap:.6rem; padding:.7rem; background:#f9fafb; border:1px solid #eee; border-radius:8px; margin-bottom:.5rem;">
+                    <div style="flex:1;">
+                        <strong>${g.name}</strong> ${g.system ? '<small style="color:#999;">🔒 ברירת מחדל</small>' : ''}
+                        ${g.description ? `<div style="color:#777; font-size:.85rem;">${g.description}</div>` : ''}
+                        <div style="color:#555; font-size:.85rem; margin-top:.2rem;">👁️ רואים: ${summary(g)}</div>
+                    </div>
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editVisibilityGroup('${g.id}')">✏️ עריכה</button>
+                    ${g.system ? '' : `<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteVisibilityGroup('${g.id}')">🗑️ מחיקה</button>`}
+                </div>
+            `).join('');
+
+            const typeChecks = USER_TYPES.map(t => `
+                <label style="display:inline-flex; align-items:center; gap:.3rem; margin:.2rem .8rem .2rem 0;">
+                    <input type="checkbox" class="vgType" value="${t}"> ${this.getUserTypeLabel(t)}
+                </label>`).join('');
+
+            cc.innerHTML = `
+                <div class="card">
+                    <h2>${T('nav_visibility_groups')}</h2>
+                    <p style="color:#555;">הגדר קבוצות נראות בעלות שם. אחר כך — על כל שאלה/מידע מסמנים קבוצה במקום לעבור שדה-שדה. המשתמש עצמו והמנהל הראשי תמיד רואים את המידע.</p>
+
+                    <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin:1rem 0;">
+                        <h3 id="vgFormTitle" style="margin-top:0;">➕ קבוצה חדשה</h3>
+                        <input type="hidden" id="vgEditingId" value="">
+                        <div class="form-group"><label>שם הקבוצה</label><input id="vgName" placeholder="לדוגמא: רק שדכנים בכירים" style="width:100%;"></div>
+                        <div class="form-group"><label>תיאור (לא חובה)</label><input id="vgDesc" placeholder="תיאור קצר" style="width:100%;"></div>
+                        <label style="display:flex; align-items:center; gap:.4rem; margin:.4rem 0;">
+                            <input type="checkbox" id="vgEveryone" onchange="dashboard.toggleVgEveryone()"> 🌍 גלוי לכל המשתמשים
+                        </label>
+                        <div id="vgTypesWrap"><label style="font-weight:600;">או — סוגי משתמש שיכולים לראות:</label><div style="margin-top:.3rem;">${typeChecks}</div></div>
+                        <div style="margin-top:.7rem;">
+                            <button class="btn-primary" onclick="dashboard.saveVisibilityGroup()">💾 שמירה</button>
+                            <button class="btn-secondary" onclick="dashboard.showVisibilityGroupsManager()">ניקוי</button>
+                        </div>
+                        <div id="vgMessage" style="margin-top:.5rem;"></div>
+                    </div>
+
+                    <h3>קבוצות קיימות (${groups.length})</h3>
+                    ${list}
+                </div>
+            `;
+        } catch (e) {
+            cc.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`;
+        }
+    }
+
+    toggleVgEveryone() {
+        const on = document.getElementById('vgEveryone').checked;
+        document.getElementById('vgTypesWrap').style.opacity = on ? '.4' : '1';
+        document.querySelectorAll('.vgType').forEach(cb => cb.disabled = on);
+    }
+
+    editVisibilityGroup(id) {
+        const g = (this._vgCache || []).find(x => x.id === id);
+        if (!g) return;
+        document.getElementById('vgFormTitle').textContent = '✏️ עריכת קבוצה: ' + g.name;
+        document.getElementById('vgEditingId').value = g.id;
+        document.getElementById('vgName').value = g.name;
+        document.getElementById('vgDesc').value = g.description || '';
+        document.getElementById('vgEveryone').checked = !!g.everyone;
+        document.querySelectorAll('.vgType').forEach(cb => { cb.checked = (g.audienceTypes || []).includes(cb.value); });
+        this.toggleVgEveryone();
+        document.getElementById('vgName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    async saveVisibilityGroup() {
+        const id = document.getElementById('vgEditingId').value;
+        const name = document.getElementById('vgName').value.trim();
+        const description = document.getElementById('vgDesc').value.trim();
+        const everyone = document.getElementById('vgEveryone').checked;
+        const audienceTypes = [...document.querySelectorAll('.vgType:checked')].map(cb => cb.value);
+        if (!name) { this.showMessage('חובה למלא שם לקבוצה', 'error', 'vgMessage'); return; }
+        try {
+            const url = id ? `/api/visibility-groups/${id}` : '/api/visibility-groups';
+            const res = await fetch(url, {
+                method: id ? 'PUT' : 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ name, description, everyone, audienceTypes })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה בשמירה');
+            this.showVisibilityGroupsManager();
+        } catch (e) {
+            this.showMessage(e.message, 'error', 'vgMessage');
+        }
+    }
+
+    async deleteVisibilityGroup(id) {
+        const g = (this._vgCache || []).find(x => x.id === id);
+        if (!confirm(`למחוק את הקבוצה "${g ? g.name : id}"?`)) return;
+        try {
+            const res = await fetch(`/api/visibility-groups/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה במחיקה');
+            this.showVisibilityGroupsManager();
+        } catch (e) {
+            alert('❌ ' + e.message);
+        }
     }
 
     showCreateUserForm() {

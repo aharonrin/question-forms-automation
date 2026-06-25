@@ -1,318 +1,105 @@
-# 💍 מערכת שידוכים - חלקים 2-6
-## ניהול משתמשים, התחברות וניהול מערכת
+# 💍 מערכת שידוכים (Shiduchim Matchmaking System)
+
+מערכת לניהול שידוכים: מועמדים, שאלונים, התאמות, הרשאות, העלאת מסמכים ותמונות, ותמיכה רב-לשונית (עברית / אנגלית / אידיש).
+
+- **Backend:** Python + Flask, אימות JWT, הרשאות RBAC.
+- **Frontend:** HTML/CSS/JS וניל (ללא framework).
+- **אחסון:** SQLite (קובץ `data/shiduchim.db`, נבנה אוטומטית מקובצי ה-JSON בהפעלה ראשונה).
 
 ---
 
-## 🚀 התחלה מהירה
+## 🚀 הרצה מקומית
 
-### אפשרות 1: Python (מומלץ אם אין Node.js)
-
-#### דרישות:
-- Python 3.8+ מותקן
-- pip (Package manager של Python)
-
-#### הפעלה:
+דרישות: Python 3.9+
 
 ```bash
-# 1. עבור לתיקייה הפרוייקט
-cd "D:\פרוייקטים\תוכנה לשידוכים\תוכנה להכנת השאלות\Part-2-6"
-
-# 2. התקן Dependencies
 pip install -r requirements.txt
-
-# 3. הרץ את השרת
 python server.py
 ```
 
-השרת יפתח ב: **http://localhost:5000**
+השרת יעלה ב-**http://localhost:5000** — היכנס דרך `http://localhost:5000/login.html`.
 
----
-
-### אפשרות 2: Node.js (אם מותקן)
-
-#### דרישות:
-- Node.js 16+ מותקן
-- npm
-
-#### הפעלה:
-
-```bash
-# 1. עבור לתיקייה הפרוייקט
-cd "D:\פרוייקטים\תוכנה לשידוכים\תוכנה להכנת השאלות\Part-2-6"
-
-# 2. התקן Dependencies
-npm install
-
-# 3. הרץ את השרת
-npm start
-
-# או למצב פיתוח עם auto-reload:
-npm run dev
-```
-
-השרת יפתח ב: **http://localhost:3000**
-
----
-
-## 📋 משתמש לדוגמה
-
+### משתמש ברירת מחדל
 ```
 שם משתמש: AHARON
-סיסמא: 12345678
-תפקיד: מנהל ראשי
+סיסמא:    12345678
+תפקיד:    מנהל ראשי
 ```
 
 ---
 
-## 📁 מבנה הפרוייקט
+## ☁️ פריסה לענן (Railway)
+
+הפרויקט מוכן לפריסה ב-[Railway](https://railway.app):
+
+1. New Project → Deploy from GitHub repo → בחר את הריפו הזה.
+2. Railway מזהה Python אוטומטית ומריץ לפי `Procfile` (gunicorn).
+3. הוסף משתנה סביבה `JWT_SECRET` עם מחרוזת סודית ארוכה.
+4. (מומלץ) הוסף Volume ממופה ל-`/data` כדי שהנתונים יישמרו בין פריסות.
+
+קבצי הפריסה: `Procfile`, `railway.json`, `requirements.txt` (כולל gunicorn).
+
+---
+
+## 👥 סוגי משתמשים (7)
+
+| סוג | תיאור |
+|-----|-------|
+| `main_admin` | מנהל ראשי — ללא מגבלות |
+| `admin` | מנהל מערכת |
+| `matchmaker` | שדכן |
+| `candidate` | מועמד (ממלא שאלון, צופה בהצעות) |
+| `recommender` | ממליץ |
+| `medical_matchmaker` | שדכן רפואי — גישה לנתונים רפואיים |
+| `medical_expert` | מומחה רפואי — גישה לנתונים רפואיים |
+
+---
+
+## ✨ יכולות עיקריות
+
+- **משתמשים והרשאות:** RBAC עם ~30 הרשאות. שם משתמש באנגלית + בדיקת זמינות. סיסמא ראשונית = מספר זיהוי, עם חובת החלפה לסיסמא חזקה בכניסה ראשונה.
+- **מועמדים:** פרטים מלאים, אימות ת.ז. ישראלית, סטטוסים והיסטוריה, קרובי משפחה ופסולי חיתון.
+- **שאלון:** סוגי שאלות מגוונים, סולם חשיבות 0–10 לכל שאלה, תאריך עברי/לועזי.
+- **נראות שדות:** כל שדה בפרופיל מסומן ציבורי / פרטי / רפואי — ברירת מחדל גלובלית + override פר-מועמד.
+- **קבצים ותמונות:** העלאת תמונות ומסמכים לתיק המועמד, עם הרשאת צפייה פר-קובץ (קבוצתי או פרטני).
+- **התאמות:** אלגוריתם משוקלל, חסימת פסולי חיתון, אזהרה אדומה בעקיפת מנהל ראשי.
+- **רב-לשוני:** עברית / אנגלית / אידיש עם החלפת כיוון RTL/LTR.
+
+---
+
+## 📁 מבנה הפרויקט
 
 ```
-Part-2-6/
-├── public/                 # קבצים הסטטיים (HTML/CSS/JS)
-│   ├── login.html         # מסך התחברות
-│   ├── dashboard.html     # דשבורד ראשי
-│   ├── scripts/
-│   │   ├── auth.js       # ניהול התחברות
-│   │   └── dashboard.js  # לוגיקת הדשבורד
-│   └── styles/
-│       └── main.css      # עיצוב משותף
-├── src/                    # Backend code
-│   ├── routes/           # API routes
-│   ├── controllers/       # Logic controllers
-│   ├── middleware/        # Middleware functions
-│   └── utils/            # Utility functions
-├── data/                   # מסד נתונים (JSON files)
-│   └── users.json        # רשימת משתמשים
-├── server.py             # Backend Python Flask
-├── server.js             # Backend Node.js Express
-├── package.json          # תלויות Node.js
-├── requirements.txt      # תלויות Python
-└── README.md            # הקובץ הזה
+.
+├── server.py            # Backend Flask — כל ה-API
+├── db.py                # שכבת אחסון SQLite (+ מיגרציה אוטומטית מ-JSON)
+├── requirements.txt     # תלויות Python
+├── Procfile             # הגדרת הרצה ל-Railway (gunicorn)
+├── railway.json         # הגדרות פריסה
+├── public/              # Frontend (HTML/CSS/JS)
+│   ├── login.html
+│   ├── dashboard.html
+│   ├── questionnaire.html
+│   └── scripts/         # auth.js, dashboard.js, questionnaire.js, i18n.js
+└── data/                # נתוני זרע (JSON) → נטענים ל-SQLite בהפעלה ראשונה
+    ├── users.json
+    ├── candidates.json
+    ├── questions.json
+    ├── categories.json
+    └── ...
 ```
 
 ---
 
-## 🔐 תכונות הראשון
+## 🔌 נקודות קצה מרכזיות (API)
 
-### ✅ מערכת התחברות
-- התחברות עם שם משתמש וסיסמא
-- Hashing בטוח של סיסמאות (bcrypt)
-- JWT tokens לניהול session
-- זיכרון של משתמש מחובר
+- `POST /api/auth/login` — התחברות
+- `POST /api/auth/change-password` — החלפת סיסמא (אכיפת סיסמא חזקה)
+- `GET/POST /api/users`, `POST /api/users/check-username` — ניהול משתמשים
+- `GET/POST /api/candidates`, `GET /api/candidates/<id>` — מועמדים
+- `POST/GET /api/candidates/<id>/files`, `GET/DELETE /api/files/<id>` — קבצים
+- `GET/PUT /api/field-visibility/defaults`, `PUT /api/candidates/<id>/field-visibility` — נראות שדות
+- `GET /api/matches/find-best` — התאמות
+- `POST /api/convert-date`, `POST /api/validate-id` — כלים
 
-### ✅ ניהול משתמשים
-- יצירת משתמשים חדשים
-- 5 סוגי משתמשים:
-  - 👑 מנהל ראשי
-  - 👔 מנהל רגיל
-  - 💑 שדכן
-  - 👤 מועמד
-  - 💬 ממליץ
-- 20+ הרשאות (Permissions)
-- RBAC (Role-Based Access Control)
-
-### ✅ דשבורד אישי
-- דשבורד שונה לכל תפקיד
-- תפריט ניווט דינמי
-- שינוי סיסמא
-- תצוגת פרופיל
-
-### ✅ Backend API
-- REST API מלא
-- `/api/auth/login` - התחברות
-- `/api/auth/me` - פרטי המשתמש הנוכחי
-- `/api/users` - ניהול משתמשים
-- `/api/health` - בדיקת תקינות
-
----
-
-## 🔑 הרשאות (Permissions)
-
-| הרשאה | תיאור |
-|------|------|
-| `create_user` | יצירת משתמש חדש |
-| `change_password` | שינוי סיסמא |
-| `add_categories` | הוספת קטגוריות שאלות |
-| `approve_categories` | אישור קטגוריות |
-| `add_question` | הוספת שאלה |
-| `approve_question` | אישור שאלה |
-| `add_candidate` | הוספת מועמד |
-| `approve_candidate_status` | אישור סטטוס מועמד |
-| `change_candidate_status` | שינוי סטטוס מועמד |
-| `add_recommendation` | הוספת המלצה |
-| `approve_recommendation` | אישור המלצה |
-| `add_note` | הוספת הערה |
-| `approve_note` | אישור הערה |
-| `view_action_history` | צפיה בהיסטוריה |
-| `view_other_users_notes` | צפיה בהערות משתמשים אחרים |
-| `approve_note_to_candidate` | אישור הערה לעיני המועמד |
-| `request_private_match` | בקשת התאמה פרטנית |
-| `request_group_match` | בקשת התאמה קבוצתית |
-| `view_candidate_answers` | צפיה בתשובות מועמד |
-| `send_offers` | שליחת הצעות |
-| `edit_user_info` | עריכת מידע משתמש |
-| `approve_user_info` | אישור מידע משתמש |
-
----
-
-## 🎨 עיצוב
-
-- **צבע ראשי**: 🔵 כחול (#667eea)
-- **צבע משני**: 🟣 סגול (#764ba2)
-- **פונט**: Segoe UI, Tahoma
-- **RTL**: עברית מלאה ותמיכה RTL
-
----
-
-## 📚 API Documentation
-
-### POST `/api/auth/login`
-**התחברות**
-
-```json
-{
-  "username": "AHARON",
-  "password": "12345678"
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "token": "eyJhbGc...",
-  "user": {
-    "userId": "...",
-    "username": "AHARON",
-    "userType": "main_admin",
-    "profile": {...},
-    "permissions": [...]
-  }
-}
-```
-
-### GET `/api/auth/me`
-**קבל פרטי המשתמש הנוכחי**
-
-**Headers:**
-```
-Authorization: Bearer {token}
-```
-
-**Response:**
-```json
-{
-  "userId": "...",
-  "username": "AHARON",
-  "userType": "main_admin",
-  "profile": {...},
-  "permissions": [...],
-  "status": "active"
-}
-```
-
-### POST `/api/users`
-**יצור משתמש חדש**
-
-**Headers:**
-```
-Authorization: Bearer {token}
-```
-
-**Body:**
-```json
-{
-  "username": "rachel",
-  "password": "password123",
-  "email": "rachel@example.com",
-  "userType": "matchmaker",
-  "profile": {
-    "firstName": "רחל",
-    "lastName": "כהן",
-    "phone": "050-1234567"
-  }
-}
-```
-
-### GET `/api/users`
-**קבל רשימת כל המשתמשים**
-
-**Headers:**
-```
-Authorization: Bearer {token}
-```
-
-**Response:**
-```json
-[
-  {
-    "userId": "...",
-    "username": "AHARON",
-    "email": "aharon@example.com",
-    "userType": "main_admin",
-    "status": "active",
-    "createdAt": "2026-06-18T..."
-  }
-]
-```
-
----
-
-## 🐛 Troubleshooting
-
-### שגיאה: "Port already in use"
-```bash
-# אם הפורט תופס, תוכל לשנות את הפורט ב:
-# Python: server.py שורה 186 - שנה port=5000 ל-port=5001
-# Node.js: server.js שורה 173 - שנה PORT = 3000 ל-PORT = 3001
-```
-
-### שגיאה: "Module not found"
-```bash
-# Python
-pip install -r requirements.txt
-
-# Node.js
-npm install
-```
-
-### שגיאה: "Database locked"
-- סגור את כל חלונות השרת האחרים
-- מחק את הקבצים ב-`data/` folder (למעט `users.json`)
-
----
-
-## 📝 הערות חשובות
-
-1. **בסיס הנתונים**: כרגע משתמשים JSON files לשמירה. בעתיד נוכל לעבור ל-SQLite או PostgreSQL.
-
-2. **JWT Secret**: בדוק שתחליף את `JWT_SECRET` בקוד לערך בטוח יותר לפרודקשן.
-
-3. **CORS**: כל הבקשות מותרות כרגע. בפרודקשן, צריך להגביל CORS.
-
-4. **HTTPS**: בפרודקשן, תמיד השתמש ב-HTTPS.
-
-5. **Password Reset**: עדיין לא מיוצא (עבור חלק 4 השלימו בשלב יתר).
-
----
-
-## 🚀 הצעדים הבאים
-
-- **חלק 2**: שאלון למועמדים
-- **חלק 3**: מערכת התאמות
-- **חלק 5**: ארכיון וסטטוסים
-- **חלק 6**: Back-Office ודוחות
-
----
-
-## 📞 תמיכה
-
-אם יש בעיה כלשהי, בדוק:
-1. שהשרת רץ (`python server.py` או `npm start`)
-2. שהדפדפן פתוח ב-`http://localhost:5000` או `http://localhost:3000`
-3. שהנתונים בקובץ `data/users.json` תקינים
-4. בדוק את ה-Console של ה-Browser (F12) לשגיאות
-
----
-
-**🌟 בהצלחה בפיתוח! 🌟**
+פירוט מלא של המערכת נמצא ב-[PROJECT_SUMMARY.md](PROJECT_SUMMARY.md).

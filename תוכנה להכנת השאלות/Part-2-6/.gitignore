@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# SQLite (transient — db is rebuilt from JSON seed on first run)
+*.db
+*.db-wal
+*.db-shm
+
+# User-uploaded files (regenerated at runtime)
+data/uploads/
+
+# Local agent / editor config
+.claude/
+
+# Old Node.js version (superseded by the Python server.py)
+server.js
+package.json
+src/
+
+# OS
+Thumbs.db
+.DS_Store
