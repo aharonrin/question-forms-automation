@@ -2544,51 +2544,47 @@ def calculate_match_score(candidate1, candidate2):
     if not candidate1 or not candidate2:
         return 0
 
-    answers1 = (candidate1.get('questionnaire') or {}).get('answers', {})
-    importance1 = (candidate1.get('questionnaire') or {}).get('importance', {})
-
-    answers2 = (candidate2.get('questionnaire') or {}).get('answers', {})
-    importance2 = (candidate2.get('questionnaire') or {}).get('importance', {})
+    q1 = candidate1.get('questionnaire') or {}
+    q2 = candidate2.get('questionnaire') or {}
+    answers1, importance1, mirror1 = q1.get('answers', {}), q1.get('importance', {}), q1.get('mirrorAnswers', {})
+    answers2, importance2, mirror2 = q2.get('answers', {}), q2.get('importance', {}), q2.get('mirrorAnswers', {})
 
     if not answers1 or not answers2:
         return 0
 
+    def _imp(d, qid):
+        try:
+            return int(d.get(qid, 3))
+        except (TypeError, ValueError):
+            return 3
+
+    # Does "me" accept the other side's answer? Honour the mirror preference if given.
+    def _accepts(other_answer, my_answer, my_mirror):
+        if not my_mirror:
+            return other_answer == my_answer          # no stated preference -> exact match only
+        if 'לא משנה לי' in my_mirror:
+            return True                                # explicitly "doesn't matter to me"
+        return other_answer in my_mirror
+
     total_score = 0
     total_weight = 0
-
-    # Compare each question
     for question_id in answers1:
         if question_id not in answers2:
             continue
-
-        answer1 = answers1[question_id]
-        answer2 = answers2[question_id]
-
-        # Skip skipped questions
-        if answer1 == 'SKIPPED' or answer2 == 'SKIPPED':
+        a1, a2 = answers1[question_id], answers2[question_id]
+        if a1 == 'SKIPPED' or a2 == 'SKIPPED':
             continue
-
-        # Get importance weights (1-5, default 3)
-        imp1 = int(importance1.get(question_id, 3))
-        imp2 = int(importance2.get(question_id, 3))
-        weight = (imp1 + imp2) / 2  # Average importance
-
-        # Check if answers match
-        if answer1 == answer2:
-            total_score += weight * 20  # 20 points per weight unit
-        else:
-            # Partial match for similar answers
-            # For now, only exact matches count
-            pass
-
+        weight = (_imp(importance1, question_id) + _imp(importance2, question_id)) / 2
+        if weight <= 0:                                # importance 0 = "no importance" -> ignore
+            continue
+        # Mutual acceptance: each side's answer is acceptable to the other.
+        if _accepts(a2, a1, mirror1.get(question_id) or []) and _accepts(a1, a2, mirror2.get(question_id) or []):
+            total_score += weight * 20
         total_weight += weight * 20
 
-    # Calculate percentage
     if total_weight == 0:
         return 0
-
-    match_percentage = (total_score / total_weight) * 100
-    return round(match_percentage, 1)
+    return round((total_score / total_weight) * 100, 1)
 
 @app.route('/api/matches/calculate', methods=['POST'])
 def calculate_match():
