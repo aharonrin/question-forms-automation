@@ -1546,6 +1546,42 @@ def submit_questionnaire():
         traceback.print_exc()
         return jsonify({'error': f'שגיאה בשמירת השאלון: {str(e)}'}), 500
 
+@app.route('/api/candidates/me/questionnaire-progress', methods=['POST'])
+def save_questionnaire_progress():
+    """Partial auto-save of questionnaire progress so the user can resume later."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        user_id = payload['userId']
+        progress = {
+            'answers': data.get('answers', {}),
+            'importance': data.get('importance', {}),
+            'dateDetails': data.get('dateDetails', {}),
+            'currentQuestionId': data.get('currentQuestionId'),
+            'history': data.get('history', []),
+            'inProgress': True,
+            'updatedAt': datetime.now().isoformat(),
+        }
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('userId') == user_id), None)
+        if not candidate:
+            candidate = {'candidateId': str(uuid4()), 'userId': user_id, 'status': 'registration',
+                         'questionnaire': progress, 'createdAt': datetime.now().isoformat(),
+                         'updatedAt': datetime.now().isoformat()}
+            candidates.append(candidate)
+        else:
+            existing = candidate.get('questionnaire') or {}
+            existing.update(progress)            # keep an earlier completedAt if present
+            candidate['questionnaire'] = existing
+            candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True})
+    except Exception as e:
+        print(f'Save questionnaire progress error: {e}')
+        return jsonify({'error': 'שגיאה בשמירת התקדמות'}), 500
+
 @app.route('/api/candidates/me', methods=['GET'])
 def get_my_candidate():
     """Get current candidate profile"""

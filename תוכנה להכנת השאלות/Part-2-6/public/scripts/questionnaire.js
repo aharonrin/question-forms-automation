@@ -3,10 +3,63 @@
 class Questionnaire {
     constructor() {
         this.questions = [];
-        this.currentQuestionIndex = 0;
+        this.questionMap = {};
+        this.flow = { startQuestionId: null, nodes: {} };
+        this.flowActive = false;
+        this.history = [];
+        this.currentId = null;
         this.answers = {};
         this.importance = {};
         this.init();
+    }
+
+    currentQuestion() { return this.currentId ? this.questionMap[this.currentId] : null; }
+
+    async loadFlow() {
+        try {
+            const r = await fetch('/api/questionnaire/flow', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (r.ok) {
+                this.flow = await r.json();
+                this.flowActive = !!(this.flow && this.flow.startQuestionId && this.questionMap[this.flow.startQuestionId]);
+            }
+        } catch (e) { /* no flow -> linear order */ }
+    }
+
+    async loadServerProgress() {
+        try {
+            const r = await fetch('/api/candidates/me', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (!r.ok) return;
+            const cand = await r.json();
+            const q = cand.questionnaire;
+            if (q && q.inProgress) {                       // resume an unfinished questionnaire
+                this.answers = Object.assign({}, this.answers, q.answers || {});
+                this.importance = Object.assign({}, this.importance, q.importance || {});
+                if (q.dateDetails) this.dateDetails = q.dateDetails;
+                if (Array.isArray(q.history)) this.history = q.history;
+                if (q.currentQuestionId && this.questionMap[q.currentQuestionId]) this.currentId = q.currentQuestionId;
+            }
+        } catch (e) { /* ignore */ }
+    }
+
+    computeNextId(currentId, answer) {
+        const node = (this.flow.nodes || {})[currentId];
+        if (this.flowActive && node) {
+            const branch = (node.branches || []).find(b => b.answer === answer);
+            if (branch) return branch.next || null;        // '' means explicit end of questionnaire
+            if (node.defaultNext !== undefined) return node.defaultNext || null;
+        }
+        const idx = this.questions.findIndex(q => q.id === currentId);   // linear fallback
+        return (idx >= 0 && idx + 1 < this.questions.length) ? this.questions[idx + 1].id : null;
+    }
+
+    async saveProgressToServer() {
+        try {
+            await fetch('/api/candidates/me/questionnaire-progress', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ answers: this.answers, importance: this.importance, dateDetails: this.dateDetails || {}, currentQuestionId: this.currentId, history: this.history })
+            });
+        } catch (e) { /* offline -> localStorage still holds it */ }
     }
 
     async init() {
@@ -36,13 +89,26 @@ class Questionnaire {
             return;
         }
 
-        // Load saved answers if exist
+        // Build id -> question map
+        this.questionMap = {};
+        this.questions.forEach(q => { this.questionMap[q.id] = q; });
+
+        // Load the questionnaire flow (order + branching), local draft, and server progress
+        await this.loadFlow();
         this.loadSavedAnswers();
+        await this.loadServerProgress();
+
+        // Decide the starting question (resume > flow start > first question)
+        if (!this.currentId || !this.questionMap[this.currentId]) {
+            this.currentId = (this.flowActive && this.questionMap[this.flow.startQuestionId])
+                ? this.flow.startQuestionId : this.questions[0].id;
+            this.history = [];
+        }
 
         // Setup event listeners
         this.setupEventListeners();
 
-        // Show first question
+        // Show current question
         this.showCurrentQuestion();
     }
 
@@ -150,8 +216,9 @@ class Questionnaire {
         questionnaireScreen.style.display = 'none';
         completionScreen.style.display = 'none';
 
-        // Check if questionnaire is complete
-        if (this.currentQuestionIndex >= this.questions.length) {
+        // Check if questionnaire is complete (no current question -> end of flow)
+        const question = this.currentQuestion();
+        if (!question) {
             this.showCompletionScreen();
             return;
         }
@@ -159,14 +226,14 @@ class Questionnaire {
         // Show questionnaire screen
         questionnaireScreen.style.display = 'block';
 
-        const question = this.questions[this.currentQuestionIndex];
-        const questionIndex = this.currentQuestionIndex + 1;
+        const questionIndex = this.history.length + 1;
+        const total = this.questions.length;
 
         // Update progress
         document.getElementById('progressText').textContent =
-            `שאלה ${questionIndex} מתוך ${this.questions.length}`;
+            this.flowActive ? `שאלה ${questionIndex}` : `שאלה ${questionIndex} מתוך ${total}`;
         document.getElementById('progressFill').style.width =
-            `${(questionIndex / this.questions.length) * 100}%`;
+            `${Math.min(100, (questionIndex / total) * 100)}%`;
 
         // Update question info
         document.getElementById('questionNumber').textContent =
@@ -183,7 +250,7 @@ class Questionnaire {
         this.renderAnswerOptions(question);
 
         // Update button states
-        document.getElementById('btnPrev').disabled = this.currentQuestionIndex === 0;
+        document.getElementById('btnPrev').disabled = this.history.length === 0;
         document.getElementById('btnNext').disabled = !this.isCurrentQuestionAnswered();
 
         // Show skip question link if question is not required
@@ -534,41 +601,51 @@ class Questionnaire {
     }
 
     isCurrentQuestionAnswered() {
-        const question = this.questions[this.currentQuestionIndex];
+        const question = this.currentQuestion();
         if (!question) return false;
         const a = this.answers[question.id];
         return a !== undefined && a !== '';
     }
 
-    nextQuestion() {
-        const question = this.questions[this.currentQuestionIndex];
+    async nextQuestion() {
+        const question = this.currentQuestion();
+        if (!question) return;
+
+        const answer = this.answers[question.id];
 
         if (question.required && !this.isCurrentQuestionAnswered()) {
             this.showError('בבקשה מלא את השאלה לפני המעבר לשאלה הבאה');
             return;
         }
 
-        if (this.importance[question.id] === undefined || this.importance[question.id] === '') {
+        // Importance is mandatory only if the flow node requires it (default: required), and never for a skipped question
+        const node = (this.flow.nodes || {})[question.id] || {};
+        const importanceRequired = node.requireImportance !== false && answer !== 'SKIPPED';
+        if (importanceRequired && (this.importance[question.id] === undefined || this.importance[question.id] === '')) {
             const valDiv = document.querySelector(`.importance-validation[data-qid="${question.id}"]`);
             if (valDiv) valDiv.style.display = 'block';
             this.showError('בבקשה בחר דרגת חשיבות לשאלה זו');
             return;
         }
 
-        this.currentQuestionIndex++;
+        // Branch to the next question, then auto-save progress (so resume lands here)
+        const nextId = this.computeNextId(question.id, answer);
+        this.history.push(question.id);
+        this.currentId = nextId;
+        await this.saveProgressToServer();
         this.showCurrentQuestion();
     }
 
     previousQuestion() {
-        if (this.currentQuestionIndex > 0) {
-            this.currentQuestionIndex--;
+        if (this.history.length > 0) {
+            this.currentId = this.history.pop();
             this.showCurrentQuestion();
         }
     }
 
     skipQuestion() {
-        const question = this.questions[this.currentQuestionIndex];
-        if (!question.required) {
+        const question = this.currentQuestion();
+        if (question && !question.required) {
             this.answers[question.id] = 'SKIPPED';
             this.nextQuestion();
         }
