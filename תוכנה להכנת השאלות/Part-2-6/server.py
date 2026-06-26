@@ -49,6 +49,7 @@ from db import (
     load_assignments, save_assignments,
     load_admin_messages, save_admin_messages,
     load_rating_categories, save_rating_categories,
+    load_questionnaire_flow, save_questionnaire_flow,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -1145,6 +1146,34 @@ def rate_recommendation_route(rec_id):
 
 QUESTIONS_FILE = os.path.join(DATA_DIR, 'questions.json')
 CATEGORIES_FILE = os.path.join(DATA_DIR, 'categories.json')
+
+@app.route('/api/questionnaire/flow', methods=['GET'])
+def get_questionnaire_flow_route():
+    """The questionnaire order/branching/priority definition."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify(load_questionnaire_flow())
+    except Exception as e:
+        print(f'Get questionnaire flow error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת סדר השאלון'}), 500
+
+@app.route('/api/questionnaire/flow', methods=['PUT'])
+def set_questionnaire_flow_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'edit_questionnaire_flow'):
+            return jsonify({'error': 'אין לך הרשאה לערוך את סדר השאלון'}), 403
+        data = request.get_json() or {}
+        flow = {'startQuestionId': data.get('startQuestionId'), 'nodes': data.get('nodes') or {}}
+        save_questionnaire_flow(flow)
+        return jsonify({'success': True, 'message': 'סדר השאלון נשמר', 'flow': flow})
+    except Exception as e:
+        print(f'Set questionnaire flow error: {e}')
+        return jsonify({'error': 'שגיאה בשמירת סדר השאלון'}), 500
 
 # load_questions / save_questions / load_categories / save_categories imported from db.py
 

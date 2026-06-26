@@ -119,6 +119,11 @@ def save_admin_messages(v):             _save('admin_messages', v)
 def load_rating_categories():           return _load('rating_categories', ['התנהגות', 'יחס', 'אדיבות', 'הבנה'])
 def save_rating_categories(v):          _save('rating_categories', v)
 
+# Questionnaire flow (part 3): order + branching + priority levels.
+# {startQuestionId, nodes:{questionId:{defaultNext, branches:[{answer,next}], priorityLevel, requireImportance}}}
+def load_questionnaire_flow():          return _load('questionnaire_flow', {'startQuestionId': None, 'nodes': {}})
+def save_questionnaire_flow(v):         _save('questionnaire_flow', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)

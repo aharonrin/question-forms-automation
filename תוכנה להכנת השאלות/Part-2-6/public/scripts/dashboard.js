@@ -407,6 +407,7 @@ class Dashboard {
             { id: 'users',           icon: '👥', label: T('nav_users'),           perms: ['create_user', 'search_users', 'assign_user_permissions', 'manage_user_groups', 'manage_user_types'] },
             { id: 'categories',      icon: '📁', label: T('nav_categories'),      perms: ['add_categories', 'edit_category', 'approve_categories'] },
             { id: 'questions',       icon: '❓', label: T('nav_questions'),       perms: ['add_question', 'edit_question', 'approve_question', 'access_question_builder'] },
+            { id: 'questionnaire-flow', icon: '🔀', label: T('nav_questionnaire_flow'), perms: ['edit_questionnaire_flow'] },
             { id: 'candidates',      icon: '👫', label: T('nav_candidates'),      perms: ['add_candidate', 'view_public_profile', 'view_private_profile'] },
             { id: 'matches',         icon: '💑', label: T('nav_matches'),         perms: ['request_group_match', 'request_private_match', 'send_offers'] },
             { id: 'recommendations', icon: '💬', label: T('nav_recommendations'), perms: ['add_recommendation', 'search_recommendations', 'approve_recommendation'] },
@@ -519,6 +520,9 @@ class Dashboard {
                 break;
             case 'admin-messages':
                 this.showAdminMessagesView();
+                break;
+            case 'questionnaire-flow':
+                this.showQuestionnaireFlowEditor();
                 break;
             case 'my-profile':
                 this.showMyCandidateProfile();
@@ -1459,6 +1463,83 @@ class Dashboard {
 
     // ===== Matchmaker & candidate desks (parts 6-7) =====
     _esc(s) { return (s || '').toString().replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+
+    // ===== Questionnaire flow editor (part 3, stage 1) =====
+    async showQuestionnaireFlowEditor() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>📋 ${this.t('loading')}</p>`;
+        let questions = [], flow = { startQuestionId: null, nodes: {} };
+        try {
+            const qd = await (await fetch('/api/questions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json();
+            questions = Array.isArray(qd) ? qd : (qd.questions || []);
+            flow = await (await fetch('/api/questionnaire/flow', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json();
+        } catch {}
+        this._flowQuestions = questions;
+        this._flowOpts = {};
+        this._flow = { startQuestionId: flow.startQuestionId || (questions[0] ? questions[0].questionId : null), nodes: flow.nodes || {} };
+        questions.forEach(q => { if (!this._flow.nodes[q.questionId]) this._flow.nodes[q.questionId] = { defaultNext: null, branches: [], priorityLevel: 1, requireImportance: true }; });
+        this.renderFlowEditor();
+    }
+
+    renderFlowEditor() {
+        const qs = this._flowQuestions, flow = this._flow;
+        const short = (t) => this._esc((t || '').slice(0, 45));
+        const nextOpts = (sel) => `<option value="">— סיום השאלון —</option>` + qs.map(q => `<option value="${q.questionId}" ${sel === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
+        const startOpts = qs.map(q => `<option value="${q.questionId}" ${flow.startQuestionId === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
+        const cards = qs.map(q => {
+            const n = flow.nodes[q.questionId];
+            const opts = (q.options && q.options.length) ? q.options : ((q.type === 'yesno' || q.type === 'yes_no' || q.type === 'boolean') ? ['כן', 'לא'] : []);
+            this._flowOpts[q.questionId] = opts;
+            const branchRows = opts.map((o, oi) => {
+                const b = (n.branches || []).find(x => x.answer === o);
+                return `<div style="display:flex; gap:.5rem; align-items:center; margin:.2rem 0;"><span style="min-width:120px; font-size:.85rem;">אם "${this._esc(o)}" →</span><select onchange="dashboard.setBranch('${q.questionId}',${oi},this.value)" style="flex:1;">${nextOpts(b ? b.next : '')}</select></div>`;
+            }).join('');
+            return `
+                <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.6rem;">
+                    <strong>${short(q.text)}</strong> <small style="color:#888;">(${q.type || '—'})</small>
+                    <div style="display:grid; grid-template-columns:auto 1fr; gap:.5rem 1rem; margin-top:.5rem; align-items:center;">
+                        <label style="font-size:.85rem;">דרגת קדימות</label>
+                        <input type="number" min="1" value="${n.priorityLevel || 1}" onchange="dashboard.setFlowField('${q.questionId}','priorityLevel',this.value)" style="width:80px;">
+                        <label style="font-size:.85rem;">דירוג חשיבות חובה</label>
+                        <input type="checkbox" ${n.requireImportance ? 'checked' : ''} onchange="dashboard.setFlowField('${q.questionId}','requireImportance',this.checked)" style="width:18px; height:18px;">
+                        <label style="font-size:.85rem;">שאלה הבאה (ברירת מחדל)</label>
+                        <select onchange="dashboard.setFlowField('${q.questionId}','defaultNext',this.value)">${nextOpts(n.defaultNext)}</select>
+                    </div>
+                    ${branchRows ? `<div style="margin-top:.5rem; background:#f9fafb; padding:.5rem; border-radius:6px;"><div style="font-size:.85rem; font-weight:600; margin-bottom:.2rem;">🔀 הסתעפות לפי תשובה (גובר על ברירת המחדל):</div>${branchRows}</div>` : ''}
+                </div>`;
+        }).join('');
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${this.t('nav_questionnaire_flow')}</h2>
+                <p style="color:#555;">קבע את סדר השאלות, ההסתעפות לפי תשובות, ודרגות הקדימות.</p>
+                <div class="form-group"><label>שאלה ראשונה בשאלון</label><select id="flowStart">${startOpts}</select></div>
+                <div>${cards || '<p style="color:#888;">אין שאלות. הוסף שאלות תחילה במכין השאלות.</p>'}</div>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveFlow()">💾 שמירת סדר השאלון</button></div>
+                <div id="flowMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+    }
+
+    setFlowField(qid, field, value) {
+        const n = this._flow.nodes[qid]; if (!n) return;
+        if (field === 'priorityLevel') n.priorityLevel = parseInt(value) || 1;
+        else if (field === 'requireImportance') n.requireImportance = value;
+        else n[field] = value || null;
+    }
+    setBranch(qid, optIndex, next) {
+        const n = this._flow.nodes[qid]; if (!n) return;
+        const answer = (this._flowOpts[qid] || [])[optIndex];
+        if (answer == null) return;
+        n.branches = (n.branches || []).filter(b => b.answer !== answer);
+        if (next) n.branches.push({ answer, next });
+    }
+    async saveFlow() {
+        this._flow.startQuestionId = document.getElementById('flowStart')?.value || this._flow.startQuestionId;
+        try {
+            const res = await fetch('/api/questionnaire/flow', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(this._flow) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage('✅ סדר השאלון נשמר', 'success', 'flowMsg');
+        } catch (e) { this.showMessage(e.message, 'error', 'flowMsg'); }
+    }
 
     showMatchmakerDeskView() {
         const can = (p) => auth.hasPermission(p);
