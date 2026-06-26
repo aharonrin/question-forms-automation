@@ -160,7 +160,11 @@ class Questionnaire {
                     required: q.required !== false,
                     hasImportanceRating: true,
                     options: options,
-                    dateCalendar: q.dateCalendar || 'both'
+                    dateCalendar: q.dateCalendar || 'both',
+                    explanation: q.explanation || '',
+                    purpose: q.purpose || '',
+                    attachmentText: q.attachmentText || '',
+                    attachmentUrl: q.attachmentUrl || ''
                 };
             });
 
@@ -248,6 +252,16 @@ class Questionnaire {
         document.getElementById('questionCategory').textContent =
             question.category || 'קטגוריה כללית';
         document.getElementById('questionText').textContent = question.questionText;
+
+        // Show explanation / purpose / attachment if the question has them
+        const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        document.getElementById('questionInfo')?.remove();
+        let info = '';
+        if (question.explanation) info += `<div style="color:#555; margin:.4rem 0;">ℹ️ ${esc(question.explanation)}</div>`;
+        if (question.purpose) info += `<div style="color:#888; font-size:.85rem; margin:.4rem 0;">🎯 מטרת השאלה: ${esc(question.purpose)}</div>`;
+        if (question.attachmentText) info += `<div style="background:#f0f4ff; padding:.6rem; border-radius:6px; margin:.4rem 0;">📄 ${esc(question.attachmentText)}</div>`;
+        if (question.attachmentUrl) info += `<div style="margin:.4rem 0;"><a href="${esc(question.attachmentUrl)}" target="_blank" rel="noopener" style="color:#764ba2; font-weight:600;">📎 צפייה בקובץ המצורף</a></div>`;
+        if (info) document.getElementById('questionText').insertAdjacentHTML('afterend', `<div id="questionInfo">${info}</div>`);
 
         // Clear answer area
         document.getElementById('answerArea').innerHTML = '';
