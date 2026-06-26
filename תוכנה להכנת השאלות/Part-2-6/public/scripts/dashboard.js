@@ -1021,12 +1021,18 @@ class Dashboard {
                         <label>תפקיד</label>
                         <select id="newUserType" required>
                             <option value="">בחר תפקיד</option>
-                            <option value="admin">מנהל</option>
+                            <option value="main_admin">מנהל מערכת ראשי</option>
+                            <option value="admin">מנהל מערכת כללי</option>
+                            <option value="community_admin">מנהל קהילה ראשי</option>
+                            <option value="community_support">מנהל קהילה תומך</option>
                             <option value="matchmaker">שדכן</option>
-                            <option value="candidate">מועמד</option>
-                            <option value="recommender">ממליץ</option>
+                            <option value="medical_expert">יועץ רפואי</option>
                             <option value="medical_matchmaker">שדכן רפואי</option>
-                            <option value="medical_expert">מומחה רפואי</option>
+                            <option value="recommender">ממליץ</option>
+                            <option value="candidate">מועמד</option>
+                            <option value="parent">הורה</option>
+                            <option value="senior_matchmaker">שדכן בכיר</option>
+                            <option value="rabbinical_matchmaker">שדכן רבני</option>
                         </select>
                     </div>
                     <p style="color: #555; font-size: 0.85rem; background: #fef3c7; padding: 0.75rem; border-radius: 5px; margin-bottom: 1rem;">
@@ -3443,13 +3449,18 @@ class Dashboard {
             if (v !== k) return v;
         }
         const labels = {
-            'main_admin': 'מנהל ראשי',
-            'admin': 'מנהל',
+            'main_admin': 'מנהל מערכת ראשי',
+            'admin': 'מנהל מערכת כללי',
+            'community_admin': 'מנהל קהילה ראשי',
+            'community_support': 'מנהל קהילה תומך',
             'matchmaker': 'שדכן',
-            'candidate': 'מועמד',
-            'recommender': 'ממליץ',
+            'medical_expert': 'יועץ רפואי',
             'medical_matchmaker': 'שדכן רפואי',
-            'medical_expert': 'מומחה רפואי'
+            'recommender': 'ממליץ',
+            'candidate': 'מועמד',
+            'parent': 'הורה',
+            'senior_matchmaker': 'שדכן בכיר',
+            'rabbinical_matchmaker': 'שדכן רבני'
         };
         return labels[userType] || userType;
     }

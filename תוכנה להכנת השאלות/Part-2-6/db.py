@@ -99,6 +99,8 @@ PERMISSION_CATEGORIES = {
     'questionnaire':   'שאלון',
     'recommendations': 'המלצות והערות',
     'matching':        'התאמות',
+    'desks':           'שולחנות עבודה',
+    'community':       'קהילה',
     'candidates':      'מועמדים וסטטוסים',
     'security':        'אבטחה והרשאות-על',
     'general':         'כללי',
@@ -178,6 +180,42 @@ DEFAULT_PERMISSIONS = [
     _perm('manage_visibility_groups', 'ניהול קבוצות נראות',          'security'),
     _perm('add_permission_types',     'הוספת סוגי הרשאות',           'security'),
     _perm('manage_system_parts',      'הוספת חלקים למערכת',          'security'),
+
+    # ---- part 4 — recommendations & info ----
+    _perm('publish_recommendation',       'פרסום המלצה',                 'recommendations'),
+    _perm('search_recommendations',       'חיפוש המלצה',                 'recommendations'),
+    _perm('delete_recommendation',        'מחיקת המלצה',                 'recommendations'),
+    _perm('archive_recommendation',       'העברת המלצה לארכיון',          'recommendations'),
+    _perm('set_recommendation_viewers',   'קביעת מורשי צפייה בהמלצה',     'recommendations'),
+    _perm('rate_recommendation_reliability','דירוג אמינות המלצה',        'recommendations'),
+    _perm('manage_recommendation_permissions','ניהול הרשאות המלצות',     'recommendations'),
+    # ---- part 5 — matching (one permission per request type) ----
+    _perm('request_community_match',      'בקשת התאמה קהילתית',           'matching'),
+    _perm('request_general_match',        'בקשת התאמה כללית לכל המנויים', 'matching'),
+    _perm('view_match_history',           'צפייה בהיסטוריית התאמות',      'matching'),
+    _perm('manage_match_archive',         'ניהול ארכיון התאמות',         'matching'),
+    _perm('manage_matching_permissions',  'ניהול הרשאות התאמות',         'matching'),
+    # ---- part 6 — matchmaker desk / part 7 — candidate desk ----
+    _perm('access_matchmaker_desk',       'גישה לשולחן עבודה שדכן',       'desks'),
+    _perm('access_candidate_desk',        'גישה לשולחן עבודה מועמד/ממליץ','desks'),
+    _perm('request_candidate_assignment', 'בקשת שיוך מועמד',             'desks'),
+    _perm('approve_candidate_assignment', 'אישור שיוך מועמד',            'desks'),
+    _perm('request_unassign_candidate',   'בקשת דחיית מועמד משויך',       'desks'),
+    _perm('approve_unassign_candidate',   'אישור שינוי שיוך מועמד',       'desks'),
+    _perm('manage_assigned_candidates',   'ניהול רשימת משויכים',          'desks'),
+    _perm('log_candidate_interaction',    'תיעוד אינטראקציה עם מועמד',    'desks'),
+    _perm('rate_assigned_candidates',     'דירוג מועמדים משויכים',        'desks'),
+    _perm('view_other_matchmaker_ratings','צפייה בדירוגי שדכנים אחרים',   'desks'),
+    _perm('suggest_to_admin',             'הצעה/המלצה למנהל המערכת',      'desks'),
+    _perm('contact_management',           'יצירת קשר עם ההנהלה',          'desks'),
+    # ---- community ----
+    _perm('create_community',             'הקמת קהילה',                  'community'),
+    _perm('manage_community',             'ניהול קהילה והרשאות',          'community'),
+    _perm('manage_community_changes',     'ניהול שינויי קהילה',           'community'),
+    # ---- part 8 settings / part 9 security ----
+    _perm('access_settings',              'גישה להגדרות',                'general'),
+    _perm('view_audit_log',               'צפייה בלוג גישות ופעולות',     'security'),
+    _perm('manage_security_settings',     'ניהול הגדרות אבטחה',           'security'),
 ]
 
 def load_permissions():                 return _load('permissions', DEFAULT_PERMISSIONS)
@@ -190,6 +228,32 @@ def ensure_permissions_seed():
     if not conn.execute("SELECT 1 FROM store WHERE key='permissions'").fetchone():
         _save('permissions', DEFAULT_PERMISSIONS)
         print(f"✅ Permissions catalog seeded ({len(DEFAULT_PERMISSIONS)} permissions)")
+
+def sync_permission_defaults():
+    """Introduce newly-added default permissions into an already-seeded catalog,
+    each one exactly once. We remember every default key we've ever introduced
+    (`permissions_seeded_keys`) so that a permission the admin later DELETES does
+    not silently reappear on the next startup."""
+    catalog = load_permissions()
+    catalog_keys = {p['key'] for p in catalog}
+    seeded = _load('permissions_seeded_keys', None)
+    if seeded is None:
+        # First run of this mechanism: treat whatever is already in the catalog as
+        # "already introduced" so we don't re-add anything the admin removed earlier.
+        seeded = list(catalog_keys)
+    seeded_set = set(seeded)
+    added = []
+    for p in DEFAULT_PERMISSIONS:
+        if p['key'] not in seeded_set:
+            seeded.append(p['key'])
+            seeded_set.add(p['key'])
+            if p['key'] not in catalog_keys:
+                catalog.append(dict(p))
+                added.append(p['key'])
+    save_permissions(catalog)
+    _save('permissions_seeded_keys', seeded)
+    if added:
+        print(f"✅ Added {len(added)} new default permissions: {added}")
 
 
 # ──────────────────────────────────────────────

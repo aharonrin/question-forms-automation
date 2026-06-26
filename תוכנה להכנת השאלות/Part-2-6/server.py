@@ -43,7 +43,7 @@ from db import (
     load_candidate_default_permissions, save_candidate_default_permissions,
     load_field_visibility_defaults, save_field_visibility_defaults,
     load_uploads_meta, save_uploads_meta,
-    load_permissions, save_permissions, ensure_permissions_seed,
+    load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
 )
@@ -51,6 +51,7 @@ from db import (
 # Run migration on every startup (safe to call repeatedly — skips already-imported keys)
 migrate_json_to_db()
 ensure_permissions_seed()        # seed the permission catalog on first run (then user-editable)
+sync_permission_defaults()       # introduce newly-added default permissions exactly once
 ensure_visibility_groups_seed()  # seed default visibility groups on first run (then user-editable)
 
 # ==================== DATA MANAGEMENT ====================
@@ -129,6 +130,35 @@ def get_default_permissions_by_user_type(user_type):
         ],
         'medical_expert': [
             'view_medical_data', 'view_public_profile', 'add_note'
+        ],
+        # ---- new user types (spec parts 3,4,11,12 / medical advisor) ----
+        'community_admin': [
+            'create_user', 'edit_user_info', 'add_candidate', 'change_candidate_status',
+            'add_note', 'add_recommendation', 'view_action_history', 'request_group_match',
+            'request_community_match', 'view_candidate_answers', 'view_public_profile',
+            'view_private_profile', 'upload_files', 'create_community', 'manage_community',
+            'manage_community_changes', 'access_settings'
+        ],
+        'community_support': [
+            'add_candidate', 'add_note', 'add_recommendation', 'view_action_history',
+            'view_candidate_answers', 'view_public_profile', 'manage_community_changes',
+            'access_settings'
+        ],
+        'parent': [
+            'view_public_profile', 'add_recommendation', 'access_candidate_desk', 'access_settings'
+        ],
+        'senior_matchmaker': [
+            'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
+            'request_private_match', 'request_group_match', 'request_community_match',
+            'view_candidate_answers', 'send_offers', 'view_public_profile', 'view_private_profile',
+            'access_matchmaker_desk', 'manage_assigned_candidates', 'rate_assigned_candidates',
+            'view_other_matchmaker_ratings', 'suggest_to_admin', 'contact_management', 'access_settings'
+        ],
+        'rabbinical_matchmaker': [
+            'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
+            'request_private_match', 'request_group_match', 'view_candidate_answers', 'send_offers',
+            'view_public_profile', 'access_matchmaker_desk', 'manage_assigned_candidates',
+            'suggest_to_admin', 'contact_management', 'access_settings'
         ]
     }
     return permissions.get(user_type, [])
