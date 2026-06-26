@@ -4628,7 +4628,11 @@ class Dashboard {
                     <div><label>ערך</label><input id="mrValue" placeholder="לדוגמא: בית שמש"></div>
                 </div>`;
         } else if (type === 'community') {
-            form = `<label>קהילה</label><input id="mrCommunity" placeholder="שם הקהילה" style="display:block; margin:.4rem 0;">`;
+            let comms = [];
+            try { comms = (await (await fetch('/api/communities', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).communities || []; } catch {}
+            form = comms.length
+                ? `<label>קהילה</label><select id="mrCommunityId" style="display:block; margin:.4rem 0;">${comms.map(c => `<option value="${c.id}">${this._esc(c.name)}</option>`).join('')}</select>`
+                : `<p style="color:#888;">אין קהילות מוגדרות. הקם קהילה במסך "קהילות" תחילה.</p>`;
         } else {
             form = `<p>בקשת התאמה לכל המנויים שהשלימו שאלון.</p>`;
         }
@@ -4648,7 +4652,7 @@ class Dashboard {
         const params = {};
         if (type === 'individual') params.candidateId = g('mrCandidate');
         else if (type === 'group') { params.field = g('mrField'); params.value = g('mrValue'); }
-        else if (type === 'community') params.community = g('mrCommunity');
+        else if (type === 'community') params.communityId = g('mrCommunityId');
         const out = document.getElementById('mrResults');
         out.innerHTML = '<p>📋 מחשב התאמות…</p>';
         try {

@@ -2821,11 +2821,17 @@ def create_match_request():
                 subset = [c for c in candidates if value in str((c.get('profile') or {}).get(field, '')).lower()]
                 label = f'{field} = {params.get("value")}'
             elif mtype == 'community':
-                comm = (params.get('community') or '').strip().lower()
-                if not comm:
-                    return jsonify({'error': 'יש להזין קהילה'}), 400
-                subset = [c for c in candidates if comm in str((c.get('profile') or {}).get('community', '')).lower()]
-                label = params.get('community')
+                comm_id = params.get('communityId')
+                comm_str = (params.get('community') or '').strip().lower()
+                if comm_id:
+                    user_comm = {u['userId']: u.get('communityId') for u in load_users()}
+                    subset = [c for c in candidates if user_comm.get(c.get('userId')) == comm_id]
+                    label = next((cm['name'] for cm in load_communities() if cm['id'] == comm_id), comm_id)
+                elif comm_str:
+                    subset = [c for c in candidates if comm_str in str((c.get('profile') or {}).get('community', '')).lower()]
+                    label = params.get('community')
+                else:
+                    return jsonify({'error': 'יש לבחור קהילה'}), 400
             else:  # general — all subscribers
                 subset = candidates
                 label = 'כל המנויים'
