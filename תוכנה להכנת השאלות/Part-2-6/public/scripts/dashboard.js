@@ -2461,9 +2461,11 @@ class Dashboard {
 
                 ${user.userType === 'main_admin' ? `
                 <h3>🔑 ${this.t('permissions')}</h3>
-                <div style="background:#f0f4ff; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
+                <div style="background:#f0f4ff; padding:1rem; border-radius:5px; margin-bottom:1.5rem; display:flex; flex-wrap:wrap; gap:.5rem;">
                     <button class="btn-primary" onclick="dashboard.showCandidateDefaultPermissions()" style="background:#764ba2;">${this.t('manage_candidate_default_perms')}</button>
-                    <button class="btn-primary" onclick="dashboard.showFieldVisibilityDefaults()" style="background:#059669; margin-right:0.5rem;">👁️ ברירת מחדל נראות שדות</button>
+                    <button class="btn-primary" onclick="dashboard.showFieldVisibilityDefaults()" style="background:#059669;">👁️ ברירת מחדל נראות שדות</button>
+                    <button class="btn-primary" onclick="dashboard.showRequiredFieldsConfig()" style="background:#d97706;">📋 שדות חובה (אשף)</button>
+                    <button class="btn-primary" onclick="dashboard.showRatingCategoriesConfig()" style="background:#0891b2;">⭐ קטגוריות דירוג מועמדים</button>
                 </div>` : ''}
 
                 <h3>${this.t('system_info')}</h3>
@@ -2522,6 +2524,75 @@ class Dashboard {
         } catch (e) {
             result.innerHTML = `<span style="color:red;">❌ ${e.message}</span>`;
         }
+    }
+
+    async showRequiredFieldsConfig() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>📋 ${this.t('loading')}</p>`;
+        const FIELDS = [
+            ['firstName', 'שם פרטי'], ['lastName', 'שם משפחה'], ['fatherName', 'שם האב'], ['motherName', 'שם האם'],
+            ['motherMaidenName', 'שם נעורים של האם'], ['gender', 'מין'], ['maritalStatus', 'מצב אישי'], ['occupation', 'עיסוק'],
+            ['cellPhone', 'פלאפון'], ['homePhone', 'טלפון בבית'], ['fatherCell', 'פלאפון אב'], ['motherCell', 'פלאפון אם'],
+            ['offersContact', 'איש קשר להצעות'], ['financialContact', 'איש קשר כלכלי'],
+            ['city', 'עיר'], ['address', 'כתובת'], ['buildingNumber', 'מספר בניין'], ['entrance', 'כניסה'], ['floor', 'קומה'], ['apartment', 'דירה']
+        ];
+        let current = [];
+        try { current = (await (await fetch('/api/settings/required-user-fields', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).fields || []; } catch {}
+        cc.innerHTML = `
+            <div class="card">
+                <h2>📋 שדות חובה למשתמש</h2>
+                <p style="color:#555;">שדות מסומנים יהיו חובה. כל עוד שדה חובה ריק בפרופיל המשתמש — אשף ההגדרה הראשונית יחזור אליו בכל כניסה.</p>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:.3rem; background:#f9fafb; padding:1rem; border-radius:8px;">
+                    ${FIELDS.map(([k, l]) => `<label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" class="reqField" value="${k}" ${current.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}
+                </div>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveRequiredFields()">💾 שמירה</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">חזרה</button></div>
+                <div id="reqFieldsMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+    }
+    async saveRequiredFields() {
+        const fields = [...document.querySelectorAll('.reqField:checked')].map(cb => cb.value);
+        try {
+            const res = await fetch('/api/settings/required-user-fields', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ fields }) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage(`✅ נשמר (${fields.length} שדות חובה)`, 'success', 'reqFieldsMsg');
+        } catch (e) { this.showMessage(e.message, 'error', 'reqFieldsMsg'); }
+    }
+
+    async showRatingCategoriesConfig() {
+        const cc = document.getElementById('contentContainer');
+        let cats = [];
+        try { cats = (await (await fetch('/api/rating-categories', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).categories || []; } catch {}
+        this._ratingCats = cats.slice();
+        cc.innerHTML = `
+            <div class="card" style="max-width:560px;">
+                <h2>⭐ קטגוריות דירוג מועמדים</h2>
+                <p style="color:#555;">הקטגוריות שכל שדכן ידרג בהן את המועמדים המשויכים אליו (0–10).</p>
+                <div id="ratingCatsList"></div>
+                <div style="display:flex; gap:.5rem; margin-top:.7rem;">
+                    <input id="newRatingCat" placeholder="קטגוריה חדשה" style="flex:1;">
+                    <button class="btn-secondary" onclick="dashboard.addRatingCat()">➕ הוסף</button>
+                </div>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveRatingCats()">💾 שמירה</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">חזרה</button></div>
+                <div id="ratingCatsMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+        this.renderRatingCats();
+    }
+    renderRatingCats() {
+        document.getElementById('ratingCatsList').innerHTML = this._ratingCats.map((c, i) =>
+            `<div style="display:flex; justify-content:space-between; align-items:center; padding:.4rem .6rem; background:#f9fafb; border-radius:5px; margin-bottom:.3rem;"><span>${this._esc(c)}</span><button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.removeRatingCat(${i})">✕</button></div>`
+        ).join('') || '<p style="color:#888;">אין קטגוריות.</p>';
+    }
+    addRatingCat() {
+        const inp = document.getElementById('newRatingCat'); const v = inp.value.trim();
+        if (v && !this._ratingCats.includes(v)) { this._ratingCats.push(v); inp.value = ''; this.renderRatingCats(); }
+    }
+    removeRatingCat(i) { this._ratingCats.splice(i, 1); this.renderRatingCats(); }
+    async saveRatingCats() {
+        try {
+            const res = await fetch('/api/rating-categories', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ categories: this._ratingCats }) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage('✅ נשמר', 'success', 'ratingCatsMsg');
+        } catch (e) { this.showMessage(e.message, 'error', 'ratingCatsMsg'); }
     }
 
     async showFieldVisibilityDefaults() {
