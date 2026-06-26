@@ -491,6 +491,7 @@ class Dashboard {
             { id: 'matchmaker-desk', icon: '🧑‍💼', label: T('nav_matchmaker_desk'), perms: ['access_matchmaker_desk'] },
             { id: 'candidate-desk',  icon: '🪑', label: T('nav_candidate_desk'),  userTypes: ['candidate', 'recommender', 'parent'] },
             { id: 'admin-messages',  icon: '📨', label: T('nav_admin_messages'),  userTypes: ['admin'] },
+            { id: 'communities',     icon: '🏘️', label: T('nav_communities'),     perms: ['create_community', 'manage_community'] },
             { id: 'archive',         icon: '🏛️', label: T('nav_archive'),         perms: ['change_candidate_status', 'approve_candidate_status'] },
             { id: 'visibility-groups', icon: '👁️', label: T('nav_visibility_groups'), perms: ['manage_visibility_groups'] },
             { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
@@ -604,6 +605,9 @@ class Dashboard {
                 break;
             case 'audit-log':
                 this.showAuditLogView();
+                break;
+            case 'communities':
+                this.showCommunitiesView();
                 break;
             case 'my-profile':
                 this.showMyCandidateProfile();
@@ -1835,6 +1839,91 @@ class Dashboard {
             const res = await fetch(`/api/admin-messages/${id}/handled`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
             this.showAdminMessagesView();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    // ===== Communities (+ rabbinical) =====
+    async showCommunitiesView() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>📋 ${this.t('loading')}</p>`;
+        let comms = [];
+        try { comms = (await (await fetch('/api/communities', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).communities || []; } catch {}
+        this._commCache = comms;
+        const PARTS = [['users', 'משתמשים'], ['questions', 'מכין השאלות'], ['questionnaire', 'שאלון'], ['recommendations', 'המלצות'], ['matching', 'התאמות'], ['desks', 'שולחנות עבודה'], ['settings', 'הגדרות']];
+        const ruleLabel = { community_first: 'קודם בקהילה ואז כללי', community_only: 'רק בתוך הקהילה', global: 'מרחב כללי' };
+        const list = comms.map(c => `
+            <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.5rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong>${this._esc(c.name)}</strong> <small style="color:#888;">${c.kind === 'rabbinical' ? '📜 רבני' : '🏘️ קהילה'}</small>
+                </div>
+                ${c.description ? `<div style="color:#777; font-size:.85rem;">${this._esc(c.description)}</div>` : ''}
+                <div style="color:#555; font-size:.85rem; margin-top:.2rem;">כלל התאמה: ${ruleLabel[c.settings && c.settings.matchingRule] || '—'} · מערכות פעילות: ${((c.settings && c.settings.enabledParts) || []).length}</div>
+                <div style="margin-top:.5rem; display:flex; gap:.4rem;">
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editCommunity('${c.id}')">✏️ עריכה</button>
+                    <button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteCommunity('${c.id}')">🗑️ מחיקה</button>
+                </div>
+            </div>`).join('');
+        const partsChecks = PARTS.map(([k, l]) => `<label style="display:inline-flex; align-items:center; gap:.3rem; margin:.2rem .8rem .2rem 0;"><input type="checkbox" class="commPart" value="${k}"> ${l}</label>`).join('');
+        cc.innerHTML = `
+            <div class="card">
+                <h2>${this.t('nav_communities')}</h2>
+                <p style="color:#555;">כל קהילה מקבלת הגדרות נפרדות. מנהל ראשי מגדיר אילו מערכות פעילות בקהילה וכלל ההתאמה שלה.</p>
+                <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin:1rem 0;">
+                    <h3 id="commFormTitle" style="margin-top:0;">➕ קהילה חדשה</h3>
+                    <input type="hidden" id="commEditId" value="">
+                    <div class="form-group"><label>שם הקהילה</label><input id="commName" style="width:100%;"></div>
+                    <div class="form-group"><label>תיאור</label><input id="commDesc" style="width:100%;"></div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
+                        <div class="form-group"><label>סוג</label><select id="commKind"><option value="community">קהילה</option><option value="rabbinical">שידוכים רבניים</option></select></div>
+                        <div class="form-group"><label>כלל התאמה</label><select id="commRule"><option value="community_first">קודם בקהילה ואז כללי</option><option value="community_only">רק בתוך הקהילה</option><option value="global">מרחב כללי</option></select></div>
+                    </div>
+                    <div class="form-group"><label>מערכות פעילות בקהילה</label><div style="margin-top:.3rem;">${partsChecks}</div></div>
+                    <button class="btn-primary" onclick="dashboard.saveCommunity()">💾 שמירה</button>
+                    <button class="btn-secondary" onclick="dashboard.showCommunitiesView()">ניקוי</button>
+                    <div id="commMsg" style="margin-top:.5rem;"></div>
+                </div>
+                <h3>קהילות קיימות (${comms.length})</h3>
+                ${list || '<p style="color:#888;">אין קהילות עדיין.</p>'}
+            </div>`;
+    }
+
+    editCommunity(id) {
+        const c = (this._commCache || []).find(x => x.id === id); if (!c) return;
+        document.getElementById('commFormTitle').textContent = '✏️ עריכת קהילה: ' + c.name;
+        document.getElementById('commEditId').value = c.id;
+        document.getElementById('commName').value = c.name;
+        document.getElementById('commDesc').value = c.description || '';
+        document.getElementById('commKind').value = c.kind || 'community';
+        document.getElementById('commRule').value = (c.settings && c.settings.matchingRule) || 'community_first';
+        const parts = (c.settings && c.settings.enabledParts) || [];
+        document.querySelectorAll('.commPart').forEach(cb => { cb.checked = parts.includes(cb.value); });
+        document.getElementById('commName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    async saveCommunity() {
+        const id = document.getElementById('commEditId').value;
+        const name = document.getElementById('commName').value.trim();
+        if (!name) { this.showMessage('חובה למלא שם קהילה', 'error', 'commMsg'); return; }
+        const body = {
+            name, description: document.getElementById('commDesc').value.trim(),
+            kind: document.getElementById('commKind').value,
+            settings: { matchingRule: document.getElementById('commRule').value, enabledParts: [...document.querySelectorAll('.commPart:checked')].map(cb => cb.value) }
+        };
+        try {
+            const url = id ? `/api/communities/${id}` : '/api/communities';
+            const res = await fetch(url, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showCommunitiesView();
+        } catch (e) { this.showMessage(e.message, 'error', 'commMsg'); }
+    }
+
+    async deleteCommunity(id) {
+        const c = (this._commCache || []).find(x => x.id === id);
+        if (!confirm(`למחוק את הקהילה "${c ? c.name : id}"? המשתמשים ינותקו ממנה.`)) return;
+        try {
+            const res = await fetch(`/api/communities/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showCommunitiesView();
         } catch (e) { alert('❌ ' + e.message); }
     }
 

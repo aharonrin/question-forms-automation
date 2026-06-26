@@ -52,6 +52,7 @@ from db import (
     load_questionnaire_flow, save_questionnaire_flow,
     load_audit_log, save_audit_log,
     load_security_settings, save_security_settings,
+    load_communities, save_communities,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -3245,6 +3246,124 @@ def set_security_settings_route():
     except Exception as e:
         print(f'Set security settings error: {e}')
         return jsonify({'error': 'שגיאה'}), 500
+
+# ==================== COMMUNITIES (+ rabbinical) ====================
+
+@app.route('/api/communities', methods=['POST'])
+def create_community_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'create_community'):
+            return jsonify({'error': 'אין לך הרשאה להקים קהילה'}), 403
+        data = request.get_json() or {}
+        name = (data.get('name') or '').strip()
+        if not name:
+            return jsonify({'error': 'חובה למלא שם קהילה'}), 400
+        s = data.get('settings') or {}
+        comm = {
+            'id': 'com_' + uuid4().hex[:8],
+            'name': name, 'description': (data.get('description') or '').strip(),
+            'kind': data.get('kind') if data.get('kind') in ('community', 'rabbinical') else 'community',
+            'settings': {
+                'enabledParts': s.get('enabledParts') if isinstance(s.get('enabledParts'), list) else [],
+                'matchingRule': s.get('matchingRule') if s.get('matchingRule') in ('community_first', 'community_only', 'global') else 'community_first',
+            },
+            'createdBy': payload['userId'], 'createdAt': datetime.now().isoformat(),
+        }
+        comms = load_communities()
+        comms.append(comm)
+        save_communities(comms)
+        return jsonify({'success': True, 'message': 'הקהילה הוקמה', 'community': comm}), 201
+    except Exception as e:
+        print(f'Create community error: {e}')
+        return jsonify({'error': 'שגיאה בהקמת קהילה'}), 500
+
+@app.route('/api/communities', methods=['GET'])
+def list_communities_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify({'communities': load_communities()})
+    except Exception as e:
+        print(f'List communities error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת קהילות'}), 500
+
+@app.route('/api/communities/<cid>', methods=['PUT'])
+def update_community_route(cid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_community'):
+            return jsonify({'error': 'אין לך הרשאה לנהל קהילה'}), 403
+        comms = load_communities()
+        c = next((x for x in comms if x['id'] == cid), None)
+        if not c:
+            return jsonify({'error': 'קהילה לא נמצאה'}), 404
+        data = request.get_json() or {}
+        if data.get('name', '').strip():
+            c['name'] = data['name'].strip()
+        if 'description' in data:
+            c['description'] = (data['description'] or '').strip()
+        if isinstance(data.get('settings'), dict):
+            s = data['settings']
+            c['settings'] = {
+                'enabledParts': s.get('enabledParts') if isinstance(s.get('enabledParts'), list) else c['settings'].get('enabledParts', []),
+                'matchingRule': s.get('matchingRule') if s.get('matchingRule') in ('community_first', 'community_only', 'global') else c['settings'].get('matchingRule', 'community_first'),
+            }
+        save_communities(comms)
+        return jsonify({'success': True, 'message': 'הקהילה עודכנה', 'community': c})
+    except Exception as e:
+        print(f'Update community error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון קהילה'}), 500
+
+@app.route('/api/communities/<cid>', methods=['DELETE'])
+def delete_community_route(cid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_community'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        comms = load_communities()
+        if not any(x['id'] == cid for x in comms):
+            return jsonify({'error': 'קהילה לא נמצאה'}), 404
+        save_communities([x for x in comms if x['id'] != cid])
+        users = load_users()
+        changed = False
+        for u in users:
+            if u.get('communityId') == cid:
+                u['communityId'] = None
+                changed = True
+        if changed:
+            save_users(users)
+        return jsonify({'success': True, 'message': 'הקהילה נמחקה'})
+    except Exception as e:
+        print(f'Delete community error: {e}')
+        return jsonify({'error': 'שגיאה במחיקת קהילה'}), 500
+
+@app.route('/api/users/<user_id>/community', methods=['PUT'])
+def set_user_community(user_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_community'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        cid = (request.get_json() or {}).get('communityId') or None
+        users = load_users()
+        u = next((x for x in users if x['userId'] == user_id), None)
+        if not u:
+            return jsonify({'error': 'משתמש לא נמצא'}), 404
+        u['communityId'] = cid
+        save_users(users)
+        return jsonify({'success': True, 'communityId': cid})
+    except Exception as e:
+        print(f'Set user community error: {e}')
+        return jsonify({'error': 'שגיאה בשיוך לקהילה'}), 500
 
 # ==================== ARCHIVE & STATUS ====================
 

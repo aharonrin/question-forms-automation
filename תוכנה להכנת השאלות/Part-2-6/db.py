@@ -130,6 +130,11 @@ def save_audit_log(v):                  _save('audit_log', v)
 def load_security_settings():           return _load('security_settings', {'watermark': False, 'disableCopy': False, 'disableRightClick': False})
 def save_security_settings(v):          _save('security_settings', v)
 
+# Communities (+ rabbinical). Each: {id, name, description, kind(community|rabbinical),
+# settings:{enabledParts[], matchingRule(community_first|community_only|global)}, createdBy, createdAt}
+def load_communities():                 return _load('communities', [])
+def save_communities(v):                _save('communities', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)
