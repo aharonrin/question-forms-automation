@@ -42,9 +42,10 @@
 הריפו `shiduchim-system` מוכן: יש `Procfile`, `railway.json`, ו-gunicorn ב-`requirements.txt`.
 1. ב-railway.app → New Project → Deploy from GitHub repo → בחר `aharonrin/shiduchim-system`.
 2. הוסף משתנה סביבה **`JWT_SECRET`** (מחרוזת אקראית ארוכה — חובה!).
-3. הוסף **Volume** ממופה ל-`/data` (כדי שה-SQLite יישמר בין פריסות).
-4. (אופציונלי) `PORT` — Railway מזריק אוטומטית; server.py קורא `PORT` מ-env.
-5. Deploy. המשתמש הראשוני AHARON/12345678 נוצר אוטומטית בהפעלה ראשונה.
+3. הוסף **Volume** ממופה ל-`/data` (כדי שה-SQLite והקבצים המועלים יישמרו בין פריסות).
+4. הוסף משתנה סביבה **`DATA_DIR=/data`** — **חובה!** חייב להיות זהה לנתיב ה-Volume. בלעדיו ה-DB והקבצים נכתבים לדיסק הזמני ונמחקים בכל פריסה. (גם `db.py` וגם `server.py` קוראים את `DATA_DIR`.)
+5. (אופציונלי) `PORT` — Railway מזריק אוטומטית; server.py קורא `PORT` מ-env.
+6. Deploy. המשתמש הראשוני AHARON/12345678 נוצר אוטומטית בהפעלה ראשונה.
 
 ## ⬆️ העלאה ל-GitHub (חשוב — שיטה מיוחדת)
 ה-`origin` של הריפו המקומי מצביע על ריפו **מחוק** (Matchmaking-progrem), והמבנה המקומי **מקנן** (Part-2-6 עמוק) בעוד shiduchim-system הוא **אפליקציה-בשורש**. לכן העלאה = **snapshot**:

@@ -27,7 +27,10 @@ CORS(app)
 # Configuration
 JWT_SECRET = os.environ.get('JWT_SECRET', 'shiduchim_system_secret_key_2026_very_secure_change_in_production')
 JWT_ALGORITHM = 'HS256'
-DATA_DIR = 'data'
+# Same env var db.py reads, so the SQLite DB *and* uploaded files share one
+# directory. On Railway, point DATA_DIR at the mounted volume so both persist
+# across redeploys; locally it defaults to ./data.
+DATA_DIR = os.environ.get('DATA_DIR', 'data')
 USERS_FILE = os.path.join(DATA_DIR, 'users.json')
 
 # Ensure data directory exists
