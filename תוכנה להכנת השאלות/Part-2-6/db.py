@@ -103,6 +103,22 @@ def save_recommendations(v):            _save('recommendations', v)
 def load_match_requests():              return _load('match_requests', [])
 def save_match_requests(v):             _save('match_requests', v)
 
+# Matchmaker desk (parts 6-7).
+# Assignment: {assignmentId, candidateId, matchmakerId, status(requested|approved|rejected|
+#   unassign_requested), requestedBy, approvedBy, createdAt, updatedAt,
+#   interactions:[{at,by,byName,text}], ratings:{category:0-10}}
+def load_assignments():                 return _load('assignments', [])
+def save_assignments(v):                _save('assignments', v)
+
+# Messages/suggestions sent to management. {messageId, fromUserId, fromName, kind, subject,
+# body, status(open|handled), createdAt}
+def load_admin_messages():              return _load('admin_messages', [])
+def save_admin_messages(v):             _save('admin_messages', v)
+
+# Categories a matchmaker rates each assigned candidate on (user 1 manages these).
+def load_rating_categories():           return _load('rating_categories', ['התנהגות', 'יחס', 'אדיבות', 'הבנה'])
+def save_rating_categories(v):          _save('rating_categories', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)

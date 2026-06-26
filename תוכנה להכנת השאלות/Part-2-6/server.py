@@ -46,6 +46,9 @@ from db import (
     load_required_user_fields, save_required_user_fields,
     load_recommendations, save_recommendations,
     load_match_requests, save_match_requests,
+    load_assignments, save_assignments,
+    load_admin_messages, save_admin_messages,
+    load_rating_categories, save_rating_categories,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -120,10 +123,11 @@ def get_default_permissions_by_user_type(user_type):
             'view_public_profile'
         ],
         'candidate': [
-            'edit_user_info', 'view_candidate_answers'
+            'edit_user_info', 'view_candidate_answers', 'access_candidate_desk',
+            'fill_questionnaire', 'contact_management'
         ],
         'recommender': [
-            'add_recommendation'
+            'add_recommendation', 'search_recommendations', 'access_candidate_desk', 'contact_management'
         ],
         'medical_matchmaker': [
             'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
@@ -148,7 +152,8 @@ def get_default_permissions_by_user_type(user_type):
             'access_settings'
         ],
         'parent': [
-            'view_public_profile', 'add_recommendation', 'access_candidate_desk', 'access_settings'
+            'view_public_profile', 'add_recommendation', 'access_candidate_desk',
+            'access_settings', 'contact_management'
         ],
         'senior_matchmaker': [
             'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
@@ -2791,6 +2796,296 @@ def archive_match_request(req_id):
     except Exception as e:
         print(f'Archive match request error: {e}')
         return jsonify({'error': 'שגיאה בארכוב בקשה'}), 500
+
+# ==================== MATCHMAKER / CANDIDATE DESKS (parts 6-7) ====================
+
+def _enrich_assignment(a, names, cand_to_user):
+    out = dict(a)
+    out['matchmakerName'] = names.get(a.get('matchmakerId'), a.get('matchmakerId'))
+    cuid = cand_to_user.get(a.get('candidateId'))
+    out['candidateName'] = names.get(cuid, a.get('candidateId')) if cuid else a.get('candidateId')
+    return out
+
+def _can_manage_assignments(payload):
+    return (has_permission(payload, 'approve_candidate_assignment')
+            or has_permission(payload, 'approve_unassign_candidate')
+            or has_permission(payload, 'manage_assigned_candidates'))
+
+@app.route('/api/assignments', methods=['POST'])
+def request_assignment():
+    """A matchmaker requests the assignment of a candidate (goes to an admin to approve)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'request_candidate_assignment'):
+            return jsonify({'error': 'אין לך הרשאה לבקש שיוך מועמד'}), 403
+        data = request.get_json() or {}
+        candidate_id = data.get('candidateId')
+        if not candidate_id:
+            return jsonify({'error': 'חובה לבחור מועמד'}), 400
+        matchmaker_id = payload['userId']
+        assignments = load_assignments()
+        if any(a for a in assignments if a['candidateId'] == candidate_id and a['matchmakerId'] == matchmaker_id
+               and a['status'] in ('requested', 'approved', 'unassign_requested')):
+            return jsonify({'error': 'כבר קיימת בקשת שיוך פעילה למועמד זה'}), 409
+        entry = {
+            'assignmentId': 'asg_' + uuid4().hex[:10],
+            'candidateId': candidate_id, 'matchmakerId': matchmaker_id,
+            'status': 'requested', 'requestedBy': payload['userId'], 'approvedBy': None,
+            'interactions': [], 'ratings': {},
+            'createdAt': datetime.now().isoformat(), 'updatedAt': datetime.now().isoformat(),
+        }
+        assignments.append(entry)
+        save_assignments(assignments)
+        return jsonify({'success': True, 'message': 'בקשת השיוך נשלחה לאישור', 'assignment': entry}), 201
+    except Exception as e:
+        print(f'Request assignment error: {e}')
+        return jsonify({'error': 'שגיאה בבקשת שיוך'}), 500
+
+@app.route('/api/assignments', methods=['GET'])
+def list_assignments():
+    """scope=mine (the caller's), pending (awaiting approval), all."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        scope = request.args.get('scope', 'mine')
+        assignments = load_assignments()
+        names = _user_name_map()
+        cand_to_user = {c['candidateId']: c.get('userId') for c in load_candidates()}
+        if scope in ('pending', 'all') and not _can_manage_assignments(payload):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        out = []
+        for a in assignments:
+            if scope == 'mine' and a['matchmakerId'] != payload['userId']:
+                continue
+            if scope == 'pending' and a['status'] not in ('requested', 'unassign_requested'):
+                continue
+            out.append(_enrich_assignment(a, names, cand_to_user))
+        out.sort(key=lambda a: a.get('createdAt', ''), reverse=True)
+        return jsonify({'assignments': out})
+    except Exception as e:
+        print(f'List assignments error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת שיוכים'}), 500
+
+def _find_assignment(assignments, aid):
+    return next((a for a in assignments if a['assignmentId'] == aid), None)
+
+@app.route('/api/assignments/<aid>/approve', methods=['PUT'])
+def approve_assignment(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'approve_candidate_assignment'):
+            return jsonify({'error': 'אין לך הרשאה לאשר שיוך'}), 403
+        assignments = load_assignments()
+        a = _find_assignment(assignments, aid)
+        if not a:
+            return jsonify({'error': 'שיוך לא נמצא'}), 404
+        a['status'] = 'approved'; a['approvedBy'] = payload['userId']; a['updatedAt'] = datetime.now().isoformat()
+        save_assignments(assignments)
+        return jsonify({'success': True, 'message': 'השיוך אושר'})
+    except Exception as e:
+        print(f'Approve assignment error: {e}')
+        return jsonify({'error': 'שגיאה באישור שיוך'}), 500
+
+@app.route('/api/assignments/<aid>/reject', methods=['PUT'])
+def reject_assignment(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'approve_candidate_assignment'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        assignments = load_assignments()
+        a = _find_assignment(assignments, aid)
+        if not a:
+            return jsonify({'error': 'שיוך לא נמצא'}), 404
+        a['status'] = 'rejected'; a['updatedAt'] = datetime.now().isoformat()
+        save_assignments(assignments)
+        return jsonify({'success': True, 'message': 'השיוך נדחה'})
+    except Exception as e:
+        print(f'Reject assignment error: {e}')
+        return jsonify({'error': 'שגיאה בדחיית שיוך'}), 500
+
+@app.route('/api/assignments/<aid>/unassign-request', methods=['POST'])
+def request_unassign(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'request_unassign_candidate'):
+            return jsonify({'error': 'אין לך הרשאה לבקש ביטול שיוך'}), 403
+        assignments = load_assignments()
+        a = _find_assignment(assignments, aid)
+        if not a:
+            return jsonify({'error': 'שיוך לא נמצא'}), 404
+        a['status'] = 'unassign_requested'; a['updatedAt'] = datetime.now().isoformat()
+        save_assignments(assignments)
+        return jsonify({'success': True, 'message': 'בקשת ביטול השיוך נשלחה לאישור'})
+    except Exception as e:
+        print(f'Request unassign error: {e}')
+        return jsonify({'error': 'שגיאה בבקשת ביטול שיוך'}), 500
+
+@app.route('/api/assignments/<aid>/unassign-approve', methods=['PUT'])
+def approve_unassign(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'approve_unassign_candidate'):
+            return jsonify({'error': 'אין לך הרשאה לאשר ביטול שיוך'}), 403
+        assignments = load_assignments()
+        a = _find_assignment(assignments, aid)
+        if not a:
+            return jsonify({'error': 'שיוך לא נמצא'}), 404
+        save_assignments([x for x in assignments if x['assignmentId'] != aid])
+        return jsonify({'success': True, 'message': 'השיוך בוטל'})
+    except Exception as e:
+        print(f'Approve unassign error: {e}')
+        return jsonify({'error': 'שגיאה בביטול שיוך'}), 500
+
+@app.route('/api/assignments/<aid>/interactions', methods=['POST'])
+def add_interaction(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'log_candidate_interaction'):
+            return jsonify({'error': 'אין לך הרשאה לתעד אינטראקציה'}), 403
+        text = ((request.get_json() or {}).get('text') or '').strip()
+        if not text:
+            return jsonify({'error': 'חובה למלא תוכן'}), 400
+        assignments = load_assignments()
+        a = _find_assignment(assignments, aid)
+        if not a:
+            return jsonify({'error': 'שיוך לא נמצא'}), 404
+        a.setdefault('interactions', []).append({
+            'at': datetime.now().isoformat(), 'by': payload['userId'],
+            'byName': payload.get('username', ''), 'text': text})
+        a['updatedAt'] = datetime.now().isoformat()
+        save_assignments(assignments)
+        return jsonify({'success': True, 'interactions': a['interactions']})
+    except Exception as e:
+        print(f'Add interaction error: {e}')
+        return jsonify({'error': 'שגיאה בתיעוד אינטראקציה'}), 500
+
+@app.route('/api/assignments/<aid>/ratings', methods=['PUT'])
+def rate_candidate(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'rate_assigned_candidates'):
+            return jsonify({'error': 'אין לך הרשאה לדרג מועמדים'}), 403
+        ratings = (request.get_json() or {}).get('ratings') or {}
+        assignments = load_assignments()
+        a = _find_assignment(assignments, aid)
+        if not a:
+            return jsonify({'error': 'שיוך לא נמצא'}), 404
+        clean = {}
+        for k, v in ratings.items():
+            try:
+                iv = int(v)
+            except (TypeError, ValueError):
+                continue
+            clean[k] = max(0, min(10, iv))
+        a['ratings'] = clean; a['updatedAt'] = datetime.now().isoformat()
+        save_assignments(assignments)
+        return jsonify({'success': True, 'ratings': clean})
+    except Exception as e:
+        print(f'Rate candidate error: {e}')
+        return jsonify({'error': 'שגיאה בדירוג מועמד'}), 500
+
+@app.route('/api/rating-categories', methods=['GET'])
+def get_rating_categories():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify({'categories': load_rating_categories()})
+    except Exception as e:
+        print(f'Get rating categories error: {e}')
+        return jsonify({'error': 'שגיאה'}), 500
+
+@app.route('/api/rating-categories', methods=['PUT'])
+def set_rating_categories():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not (has_permission(payload, 'manage_assigned_candidates') or payload.get('userType') == 'main_admin'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        cats = (request.get_json() or {}).get('categories', [])
+        if not isinstance(cats, list):
+            return jsonify({'error': 'פורמט שגוי'}), 400
+        save_rating_categories([str(c).strip() for c in cats if str(c).strip()])
+        return jsonify({'success': True, 'categories': load_rating_categories()})
+    except Exception as e:
+        print(f'Set rating categories error: {e}')
+        return jsonify({'error': 'שגיאה'}), 500
+
+# ---- Messages / suggestions to management (suggest_to_admin, contact_management) ----
+
+@app.route('/api/admin-messages', methods=['POST'])
+def send_admin_message():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not (has_permission(payload, 'suggest_to_admin') or has_permission(payload, 'contact_management')):
+            return jsonify({'error': 'אין לך הרשאה לשלוח פנייה'}), 403
+        data = request.get_json() or {}
+        if not (data.get('body') or '').strip():
+            return jsonify({'error': 'חובה למלא תוכן'}), 400
+        msgs = load_admin_messages()
+        entry = {
+            'messageId': 'msg_' + uuid4().hex[:10],
+            'fromUserId': payload['userId'], 'fromName': payload.get('username', ''),
+            'kind': data.get('kind', 'contact'), 'subject': (data.get('subject') or '').strip(),
+            'body': data['body'].strip(), 'status': 'open', 'createdAt': datetime.now().isoformat(),
+        }
+        msgs.append(entry)
+        save_admin_messages(msgs)
+        return jsonify({'success': True, 'message': 'הפנייה נשלחה להנהלה', 'item': entry}), 201
+    except Exception as e:
+        print(f'Send admin message error: {e}')
+        return jsonify({'error': 'שגיאה בשליחת פנייה'}), 500
+
+@app.route('/api/admin-messages', methods=['GET'])
+def list_admin_messages():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        is_admin = payload.get('userType') in ('main_admin', 'admin')
+        out = [m for m in load_admin_messages() if is_admin or m.get('fromUserId') == payload['userId']]
+        out.sort(key=lambda m: m.get('createdAt', ''), reverse=True)
+        return jsonify({'messages': out, 'isAdmin': is_admin})
+    except Exception as e:
+        print(f'List admin messages error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת פניות'}), 500
+
+@app.route('/api/admin-messages/<mid>/handled', methods=['PUT'])
+def handle_admin_message(mid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if payload.get('userType') not in ('main_admin', 'admin'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        msgs = load_admin_messages()
+        m = next((x for x in msgs if x['messageId'] == mid), None)
+        if not m:
+            return jsonify({'error': 'פנייה לא נמצאה'}), 404
+        m['status'] = 'handled' if m.get('status') == 'open' else 'open'
+        save_admin_messages(msgs)
+        return jsonify({'success': True, 'status': m['status']})
+    except Exception as e:
+        print(f'Handle admin message error: {e}')
+        return jsonify({'error': 'שגיאה'}), 500
 
 # ==================== ARCHIVE & STATUS ====================
 

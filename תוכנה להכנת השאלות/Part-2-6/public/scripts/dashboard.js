@@ -410,6 +410,9 @@ class Dashboard {
             { id: 'candidates',      icon: '👫', label: T('nav_candidates'),      perms: ['add_candidate', 'view_public_profile', 'view_private_profile'] },
             { id: 'matches',         icon: '💑', label: T('nav_matches'),         perms: ['request_group_match', 'request_private_match', 'send_offers'] },
             { id: 'recommendations', icon: '💬', label: T('nav_recommendations'), perms: ['add_recommendation', 'search_recommendations', 'approve_recommendation'] },
+            { id: 'matchmaker-desk', icon: '🧑‍💼', label: T('nav_matchmaker_desk'), perms: ['access_matchmaker_desk'] },
+            { id: 'candidate-desk',  icon: '🪑', label: T('nav_candidate_desk'),  userTypes: ['candidate', 'recommender', 'parent'] },
+            { id: 'admin-messages',  icon: '📨', label: T('nav_admin_messages'),  userTypes: ['admin'] },
             { id: 'archive',         icon: '🏛️', label: T('nav_archive'),         perms: ['change_candidate_status', 'approve_candidate_status'] },
             { id: 'visibility-groups', icon: '👁️', label: T('nav_visibility_groups'), perms: ['manage_visibility_groups'] },
             { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
@@ -507,6 +510,15 @@ class Dashboard {
                 break;
             case 'recommendations':
                 this.showRecommendationsView();
+                break;
+            case 'matchmaker-desk':
+                this.showMatchmakerDeskView();
+                break;
+            case 'candidate-desk':
+                this.showCandidateDeskView();
+                break;
+            case 'admin-messages':
+                this.showAdminMessagesView();
                 break;
             case 'my-profile':
                 this.showMyCandidateProfile();
@@ -1443,6 +1455,223 @@ class Dashboard {
             if (!res.ok) throw new Error(data.error || 'שגיאה');
             this.showRecommendationsView();
         } catch (e) { this.showMessage(e.message, 'error', 'rvMessage'); }
+    }
+
+    // ===== Matchmaker & candidate desks (parts 6-7) =====
+    _esc(s) { return (s || '').toString().replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+
+    showMatchmakerDeskView() {
+        const can = (p) => auth.hasPermission(p);
+        const canManage = can('approve_candidate_assignment') || can('approve_unassign_candidate') || can('manage_assigned_candidates');
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${this.t('nav_matchmaker_desk')}</h2>
+                <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem;">
+                    ${(can('add_recommendation') || can('search_recommendations')) ? `<button class="btn-secondary" onclick="dashboard.switchView('recommendations')">💬 המלצות</button>` : ''}
+                    <button class="btn-secondary" onclick="dashboard.switchView('matches')">💑 התאמות</button>
+                </div>
+                ${can('request_candidate_assignment') ? `
+                <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin-bottom:1rem;">
+                    <h3 style="margin-top:0;">➕ בקשת שיוך מועמד</h3>
+                    <div style="display:flex; gap:.5rem; align-items:end;">
+                        <div style="flex:1;"><label>מועמד</label><select id="asgCandidate" style="width:100%;"></select></div>
+                        <button class="btn-primary" onclick="dashboard.requestAssignment()">שלח בקשה</button>
+                    </div>
+                    <div id="asgReqMsg" style="margin-top:.4rem;"></div>
+                </div>` : ''}
+                <h3>המועמדים שלי</h3>
+                <div id="myAssignments"><p>📋 טוען…</p></div>
+                ${canManage ? `<h3 style="margin-top:1.5rem;">בקשות ממתינות לאישור</h3><div id="pendingAssignments"><p>📋 טוען…</p></div>` : ''}
+                <h3 style="margin-top:1.5rem;">📨 פנייה להנהלה</h3>
+                ${(can('suggest_to_admin') || can('contact_management')) ? `
+                <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px;">
+                    <select id="msgKind" style="margin-bottom:.4rem;"><option value="suggestion">הצעה (שאלה/קטגוריה/עבודה)</option><option value="contact">הודעה/הערה כללית</option></select>
+                    <input id="msgSubject" placeholder="נושא" style="width:100%; margin-bottom:.4rem;">
+                    <textarea id="msgBody" rows="3" placeholder="תוכן הפנייה" style="width:100%;"></textarea>
+                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">שליחה</button>
+                    <div id="msgSendMsg" style="margin-top:.4rem;"></div>
+                </div>` : '<p style="color:#888;">אין לך הרשאה לשלוח פנייה.</p>'}
+            </div>`;
+        this.loadMyAssignments();
+        if (canManage) this.loadPendingAssignments();
+        if (can('request_candidate_assignment')) this.loadAssignableCandidates();
+    }
+
+    async loadAssignableCandidates() {
+        const sel = document.getElementById('asgCandidate'); if (!sel) return;
+        try {
+            const res = await fetch('/api/candidates', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            const cands = Array.isArray(data) ? data : (data.candidates || []);
+            sel.innerHTML = cands.map(c => { const p = c.profile || {}; const nm = ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || c.candidateId; return `<option value="${c.candidateId}">${this._esc(nm)}</option>`; }).join('');
+        } catch {}
+    }
+
+    async requestAssignment() {
+        const cid = document.getElementById('asgCandidate')?.value;
+        if (!cid) { this.showMessage('בחר מועמד', 'error', 'asgReqMsg'); return; }
+        try {
+            const res = await fetch('/api/assignments', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ candidateId: cid }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage('✅ ' + (data.message || 'נשלח'), 'success', 'asgReqMsg');
+            this.loadMyAssignments();
+        } catch (e) { this.showMessage(e.message, 'error', 'asgReqMsg'); }
+    }
+
+    async loadMyAssignments() {
+        const cont = document.getElementById('myAssignments'); if (!cont) return;
+        try {
+            const res = await fetch('/api/assignments?scope=mine', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            this._asgCache = data.assignments || [];
+            const lbl = { requested: '🟡 ממתין לאישור', approved: '🟢 משויך', rejected: '🔴 נדחה', unassign_requested: '🟠 ממתין לביטול' };
+            cont.innerHTML = this._asgCache.length ? this._asgCache.map(a => `
+                <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.7rem; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem;">
+                    <span><strong>${this._esc(a.candidateName)}</strong> · <small>${lbl[a.status] || a.status}</small></span>
+                    <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
+                        ${a.status === 'approved' ? `
+                          ${auth.hasPermission('log_candidate_interaction') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showInteractions('${a.assignmentId}')">📝 יומן (${(a.interactions || []).length})</button>` : ''}
+                          ${auth.hasPermission('rate_assigned_candidates') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showAssignmentRating('${a.assignmentId}')">⭐ דירוג</button>` : ''}
+                          ${auth.hasPermission('request_unassign_candidate') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.requestUnassign('${a.assignmentId}')">בקשת ביטול</button>` : ''}
+                        ` : ''}
+                    </div>
+                </div>`).join('') : '<p style="color:#888;">אין מועמדים משויכים.</p>';
+        } catch (e) { cont.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    async loadPendingAssignments() {
+        const cont = document.getElementById('pendingAssignments'); if (!cont) return;
+        try {
+            const res = await fetch('/api/assignments?scope=pending', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            cont.innerHTML = (data.assignments || []).map(a => `
+                <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.7rem; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem;">
+                    <span><strong>${this._esc(a.candidateName)}</strong> → ${this._esc(a.matchmakerName)} · <small>${a.status === 'unassign_requested' ? 'בקשת ביטול' : 'בקשת שיוך'}</small></span>
+                    <div style="display:flex; gap:.4rem;">
+                        ${a.status === 'requested'
+                            ? (auth.hasPermission('approve_candidate_assignment') ? `<button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.approveAssignment('${a.assignmentId}','approve')">אשר</button><button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.approveAssignment('${a.assignmentId}','reject')">דחה</button>` : '')
+                            : (auth.hasPermission('approve_unassign_candidate') ? `<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.approveUnassign('${a.assignmentId}')">אשר ביטול</button>` : '')}
+                    </div>
+                </div>`).join('') || '<p style="color:#888;">אין בקשות ממתינות.</p>';
+        } catch (e) { cont.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    approveAssignment(id, action) { this._asgAction(`/api/assignments/${id}/${action}`, 'PUT'); }
+    requestUnassign(id) { if (confirm('לשלוח בקשת ביטול שיוך?')) this._asgAction(`/api/assignments/${id}/unassign-request`, 'POST'); }
+    approveUnassign(id) { if (confirm('לאשר ביטול השיוך?')) this._asgAction(`/api/assignments/${id}/unassign-approve`, 'PUT'); }
+    async _asgAction(url, method) {
+        try {
+            const res = await fetch(url, { method, headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.loadMyAssignments(); this.loadPendingAssignments();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    showInteractions(id) {
+        const a = (this._asgCache || []).find(x => x.assignmentId === id); if (!a) return;
+        const rows = (a.interactions || []).map(i => `<div style="border-bottom:1px solid #f0f0f0; padding:.4rem 0;"><small style="color:#888;">${new Date(i.at).toLocaleString('he-IL')} · ${this._esc(i.byName)}</small><div>${this._esc(i.text)}</div></div>`).join('');
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card" style="max-width:640px;">
+                <h2>📝 יומן אינטראקציה — ${this._esc(a.candidateName)}</h2>
+                <div style="margin:1rem 0;">${rows || '<p style="color:#888;">אין רישומים.</p>'}</div>
+                <textarea id="intText" rows="3" placeholder="הוסף רישום…" style="width:100%;"></textarea>
+                <div style="margin-top:.5rem;"><button class="btn-primary" onclick="dashboard.addInteraction('${id}')">הוסף</button> <button class="btn-secondary" onclick="dashboard.showMatchmakerDeskView()">חזרה</button></div>
+                <div id="intMsg"></div>
+            </div>`;
+    }
+    async addInteraction(id) {
+        const text = document.getElementById('intText').value.trim(); if (!text) { this.showMessage('מלא תוכן', 'error', 'intMsg'); return; }
+        try {
+            const res = await fetch(`/api/assignments/${id}/interactions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ text }) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            await this.loadMyAssignments(); this.showInteractions(id);
+        } catch (e) { this.showMessage(e.message, 'error', 'intMsg'); }
+    }
+
+    async showAssignmentRating(id) {
+        const a = (this._asgCache || []).find(x => x.assignmentId === id); if (!a) return;
+        let cats = [];
+        try { cats = (await (await fetch('/api/rating-categories', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).categories || []; } catch {}
+        const r = a.ratings || {};
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card" style="max-width:520px;">
+                <h2>⭐ דירוג מועמד — ${this._esc(a.candidateName)}</h2>
+                ${cats.map(c => `<div class="form-group"><label>${this._esc(c)} (0-10)</label><input type="number" min="0" max="10" id="rate_${this._esc(c)}" value="${r[c] ?? ''}" style="width:90px;"></div>`).join('')}
+                <div style="margin-top:.5rem;"><button class="btn-primary" onclick='dashboard.saveRating("${id}", ${JSON.stringify(cats)})'>שמירה</button> <button class="btn-secondary" onclick="dashboard.showMatchmakerDeskView()">חזרה</button></div>
+                <div id="rateMsg"></div>
+            </div>`;
+    }
+    async saveRating(id, cats) {
+        const ratings = {};
+        cats.forEach(c => { const v = document.getElementById('rate_' + c)?.value; if (v !== '' && v != null) ratings[c] = v; });
+        try {
+            const res = await fetch(`/api/assignments/${id}/ratings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ ratings }) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMatchmakerDeskView();
+        } catch (e) { this.showMessage(e.message, 'error', 'rateMsg'); }
+    }
+
+    async sendAdminMessage() {
+        const kind = document.getElementById('msgKind')?.value || 'contact';
+        const subject = document.getElementById('msgSubject')?.value.trim() || '';
+        const body = document.getElementById('msgBody')?.value.trim() || '';
+        if (!body) { this.showMessage('מלא תוכן', 'error', 'msgSendMsg'); return; }
+        try {
+            const res = await fetch('/api/admin-messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ kind, subject, body }) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage('✅ הפנייה נשלחה להנהלה', 'success', 'msgSendMsg');
+            if (document.getElementById('msgSubject')) document.getElementById('msgSubject').value = '';
+            document.getElementById('msgBody').value = '';
+        } catch (e) { this.showMessage(e.message, 'error', 'msgSendMsg'); }
+    }
+
+    showCandidateDeskView() {
+        const can = (p) => auth.hasPermission(p);
+        const tiles = [{ v: 'questionnaire', i: '📝', l: 'השאלון שלי' }];
+        if (can('add_recommendation') || can('search_recommendations')) tiles.push({ v: 'recommendations', i: '💬', l: 'המלצות' });
+        tiles.push({ v: 'my-profile', i: '🪪', l: 'הפרופיל שלי' }, { v: 'profile', i: '⚙️', l: 'הגדרות' });
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${this.t('nav_candidate_desk')}</h2>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:1rem; margin:1rem 0;">
+                    ${tiles.map(t => `<div onclick="dashboard.switchView('${t.v}')" style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.2rem; text-align:center;"><div style="font-size:2rem;">${t.i}</div><div style="font-weight:700; margin-top:.4rem;">${t.l}</div></div>`).join('')}
+                </div>
+                ${(can('suggest_to_admin') || can('contact_management')) ? `
+                <h3>📨 צור קשר עם ההנהלה</h3>
+                <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px;">
+                    <input type="hidden" id="msgKind" value="contact">
+                    <input id="msgSubject" placeholder="נושא" style="width:100%; margin-bottom:.4rem;">
+                    <textarea id="msgBody" rows="3" placeholder="תוכן" style="width:100%;"></textarea>
+                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">שליחה</button>
+                    <div id="msgSendMsg"></div>
+                </div>` : ''}
+            </div>`;
+    }
+
+    async showAdminMessagesView() {
+        document.getElementById('contentContainer').innerHTML = `<div class="card"><h2>${this.t('nav_admin_messages')}</h2><div id="msgList"><p>📋 טוען…</p></div></div>`;
+        try {
+            const res = await fetch('/api/admin-messages', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            const kindL = { suggestion: '💡 הצעה', contact: '✉️ הודעה', question_suggestion: '❓ הצעת שאלה' };
+            document.getElementById('msgList').innerHTML = (data.messages || []).map(m => `
+                <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.5rem; ${m.status === 'handled' ? 'opacity:.6;' : ''}">
+                    <div style="display:flex; justify-content:space-between; gap:.5rem;">
+                        <strong>${kindL[m.kind] || m.kind} · ${this._esc(m.subject) || '(ללא נושא)'}</strong>
+                        <small style="color:#888;">${this._esc(m.fromName)} · ${new Date(m.createdAt).toLocaleString('he-IL')}</small>
+                    </div>
+                    <div style="margin:.3rem 0; white-space:pre-wrap;">${this._esc(m.body)}</div>
+                    ${data.isAdmin ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.toggleMessageHandled('${m.messageId}')">${m.status === 'handled' ? '↩️ פתח מחדש' : '✅ סמן כטופל'}</button>` : ''}
+                </div>`).join('') || '<p style="color:#888;">אין פניות.</p>';
+        } catch (e) { document.getElementById('msgList').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+    async toggleMessageHandled(id) {
+        try {
+            const res = await fetch(`/api/admin-messages/${id}/handled`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
+            this.showAdminMessagesView();
+        } catch (e) { alert('❌ ' + e.message); }
     }
 
     showCreateUserForm() {
