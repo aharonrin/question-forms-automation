@@ -124,6 +124,12 @@ def save_rating_categories(v):          _save('rating_categories', v)
 def load_questionnaire_flow():          return _load('questionnaire_flow', {'startQuestionId': None, 'nodes': {}})
 def save_questionnaire_flow(v):         _save('questionnaire_flow', v)
 
+# Security (part 9): audit log of mutating actions + UI hardening settings.
+def load_audit_log():                   return _load('audit_log', [])
+def save_audit_log(v):                  _save('audit_log', v)
+def load_security_settings():           return _load('security_settings', {'watermark': False, 'disableCopy': False, 'disableRightClick': False})
+def save_security_settings(v):          _save('security_settings', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)

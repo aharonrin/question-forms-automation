@@ -40,6 +40,82 @@ class Dashboard {
         this.setupUI();
         this.buildNavigation();
         this.showHomeView();
+        this.applySecurityHardening();
+    }
+
+    async applySecurityHardening() {
+        try {
+            const s = await (await fetch('/api/security-settings', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json();
+            const user = auth.getUser();
+            // clear any previous hardening
+            document.getElementById('secWatermark')?.remove();
+            document.body.style.userSelect = '';
+            document.oncontextmenu = null; document.oncopy = null;
+            // main admin (and anyone allowed to export) is exempt per spec
+            if (user.userType === 'main_admin') return;
+            if (s.watermark) {
+                const label = (user.username || '') + ' · ' + new Date().toLocaleDateString('he-IL');
+                const wm = document.createElement('div');
+                wm.id = 'secWatermark';
+                wm.style.cssText = 'position:fixed; inset:0; pointer-events:none; z-index:9999; opacity:.07; overflow:hidden; user-select:none;';
+                let inner = '';
+                for (let i = 0; i < 80; i++) inner += `<span style="display:inline-block; transform:rotate(-30deg); margin:38px; font-size:18px; white-space:nowrap; color:#000;">${this._esc(label)}</span>`;
+                wm.innerHTML = inner;
+                document.body.appendChild(wm);
+            }
+            if (s.disableCopy) {
+                document.body.style.userSelect = 'none';
+                document.oncopy = (e) => { e.preventDefault(); return false; };
+            }
+            if (s.disableRightClick) {
+                document.oncontextmenu = (e) => { e.preventDefault(); return false; };
+            }
+        } catch (e) { /* ignore */ }
+    }
+
+    async showAuditLogView() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<div class="card"><h2>${this.t('nav_audit_log')}</h2><div id="auditList"><p>📋 ${this.t('loading')}</p></div></div>`;
+        try {
+            const data = await (await fetch('/api/audit?limit=300', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json();
+            const entries = data.entries || [];
+            const rows = entries.map(e => `
+                <tr style="border-bottom:1px solid #f0f0f0;">
+                    <td style="padding:.4rem; color:#888; white-space:nowrap;">${e.at ? new Date(e.at).toLocaleString('he-IL') : ''}</td>
+                    <td style="padding:.4rem;">${this._esc(e.username || '—')}</td>
+                    <td style="padding:.4rem;"><span style="font-weight:600;">${e.method}</span> ${this._esc(e.path)}</td>
+                    <td style="padding:.4rem; color:${(e.status >= 200 && e.status < 300) ? '#059669' : '#dc2626'};">${e.status}</td>
+                </tr>`).join('');
+            document.getElementById('auditList').innerHTML = entries.length
+                ? `<p style="color:#555;">סה"כ ${data.total} רשומות (מוצגות ${entries.length} אחרונות)</p>
+                   <table style="width:100%; border-collapse:collapse; font-size:.88rem;"><thead><tr style="text-align:right; color:#764ba2;">
+                   <th style="padding:.4rem;">זמן</th><th style="padding:.4rem;">משתמש</th><th style="padding:.4rem;">פעולה</th><th style="padding:.4rem;">סטטוס</th></tr></thead><tbody>${rows}</tbody></table>`
+                : '<p style="color:#888;">אין רשומות בלוג.</p>';
+        } catch (e) { document.getElementById('auditList').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    async showSecuritySettings() {
+        const cc = document.getElementById('contentContainer');
+        let s = { watermark: false, disableCopy: false, disableRightClick: false };
+        try { s = await (await fetch('/api/security-settings', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json(); } catch {}
+        cc.innerHTML = `
+            <div class="card" style="max-width:600px;">
+                <h2>🛡️ הגדרות אבטחה</h2>
+                <p style="color:#555;">הקשחות חלות על כל המשתמשים <strong>למעט מנהל מערכת ראשי</strong>. הערה: לא ניתן למנוע צילום במצלמה חיצונית; אלו הקשחות תוכנה בלבד.</p>
+                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secWm" ${s.watermark ? 'checked' : ''}> 💧 סימן-מים עם שם המשתמש על המסך</label>
+                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secCopy" ${s.disableCopy ? 'checked' : ''}> 🚫 חסימת בחירת טקסט והעתקה</label>
+                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secRc" ${s.disableRightClick ? 'checked' : ''}> 🚫 חסימת קליק ימני</label>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveSecuritySettings()">💾 שמירה</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">חזרה</button></div>
+                <div id="secMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+    }
+    async saveSecuritySettings() {
+        const body = { watermark: document.getElementById('secWm').checked, disableCopy: document.getElementById('secCopy').checked, disableRightClick: document.getElementById('secRc').checked };
+        try {
+            const res = await fetch('/api/security-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage('✅ הגדרות האבטחה נשמרו (חלות על משתמשים שאינם מנהל ראשי)', 'success', 'secMsg');
+        } catch (e) { this.showMessage(e.message, 'error', 'secMsg'); }
     }
 
     // ===== First-login setup wizard (intro/tour) =====
@@ -285,6 +361,7 @@ class Dashboard {
         this.setupUI();
         this.buildNavigation();
         this.showHomeView();
+        this.applySecurityHardening();
     }
 
     showForcePasswordChange() {
@@ -417,6 +494,7 @@ class Dashboard {
             { id: 'archive',         icon: '🏛️', label: T('nav_archive'),         perms: ['change_candidate_status', 'approve_candidate_status'] },
             { id: 'visibility-groups', icon: '👁️', label: T('nav_visibility_groups'), perms: ['manage_visibility_groups'] },
             { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
+            { id: 'audit-log',       icon: '📋', label: T('nav_audit_log'),       perms: ['view_audit_log'] },
             { id: 'statistics',      icon: '📊', label: T('nav_statistics'),      mainAdminOnly: true },
             { id: 'settings',        icon: '⚙️', label: T('nav_settings'),        mainAdminOnly: true },
             // candidate self-service
@@ -523,6 +601,9 @@ class Dashboard {
                 break;
             case 'questionnaire-flow':
                 this.showQuestionnaireFlowEditor();
+                break;
+            case 'audit-log':
+                this.showAuditLogView();
                 break;
             case 'my-profile':
                 this.showMyCandidateProfile();
@@ -2596,6 +2677,7 @@ class Dashboard {
                     <button class="btn-primary" onclick="dashboard.showFieldVisibilityDefaults()" style="background:#059669;">👁️ ברירת מחדל נראות שדות</button>
                     <button class="btn-primary" onclick="dashboard.showRequiredFieldsConfig()" style="background:#d97706;">📋 שדות חובה (אשף)</button>
                     <button class="btn-primary" onclick="dashboard.showRatingCategoriesConfig()" style="background:#0891b2;">⭐ קטגוריות דירוג מועמדים</button>
+                    <button class="btn-primary" onclick="dashboard.showSecuritySettings()" style="background:#475569;">🛡️ הגדרות אבטחה</button>
                 </div>` : ''}
 
                 <h3>${this.t('system_info')}</h3>

@@ -50,6 +50,8 @@ from db import (
     load_admin_messages, save_admin_messages,
     load_rating_categories, save_rating_categories,
     load_questionnaire_flow, save_questionnaire_flow,
+    load_audit_log, save_audit_log,
+    load_security_settings, save_security_settings,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -201,6 +203,32 @@ def has_permission(payload, permission):
     if payload.get('userType') == 'main_admin':
         return True
     return permission in payload.get('permissions', [])
+
+# ---- Audit log: record every mutating API call (part 9) ----
+_AUDIT_SKIP = ('/api/audit', '/api/health')
+
+@app.after_request
+def _audit_mutations(resp):
+    try:
+        if request.method in ('POST', 'PUT', 'DELETE') and request.path.startswith('/api/') \
+           and not any(request.path.startswith(p) for p in _AUDIT_SKIP):
+            payload = verify_token(request)
+            username = (payload or {}).get('username')
+            if not username:                       # e.g. the login call has no token yet
+                username = (request.get_json(silent=True) or {}).get('username')
+            log = load_audit_log()
+            log.append({
+                'id': uuid4().hex[:10], 'at': datetime.now().isoformat(),
+                'userId': (payload or {}).get('userId'), 'username': username,
+                'method': request.method, 'path': request.path,
+                'status': resp.status_code, 'ip': request.remote_addr,
+            })
+            if len(log) > 2000:
+                log = log[-2000:]
+            save_audit_log(log)
+    except Exception as e:
+        print(f'[audit] {e}')
+    return resp
 
 # ==================== ROUTES ====================
 
@@ -3165,6 +3193,57 @@ def handle_admin_message(mid):
         return jsonify({'success': True, 'status': m['status']})
     except Exception as e:
         print(f'Handle admin message error: {e}')
+        return jsonify({'error': 'שגיאה'}), 500
+
+# ==================== SECURITY (part 9) ====================
+
+@app.route('/api/audit', methods=['GET'])
+def get_audit_log_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'view_audit_log'):
+            return jsonify({'error': 'אין לך הרשאה לצפות בלוג'}), 403
+        try:
+            limit = int(request.args.get('limit', 200))
+        except ValueError:
+            limit = 200
+        log = load_audit_log()
+        return jsonify({'entries': list(reversed(log[-limit:])), 'total': len(log)})
+    except Exception as e:
+        print(f'Get audit log error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת לוג'}), 500
+
+@app.route('/api/security-settings', methods=['GET'])
+def get_security_settings_route():
+    """Read by every client on load to apply UI hardening — open to any authed user."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify(load_security_settings())
+    except Exception as e:
+        print(f'Get security settings error: {e}')
+        return jsonify({'error': 'שגיאה'}), 500
+
+@app.route('/api/security-settings', methods=['PUT'])
+def set_security_settings_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_security_settings'):
+            return jsonify({'error': 'אין לך הרשאה לנהל הגדרות אבטחה'}), 403
+        data = request.get_json() or {}
+        save_security_settings({
+            'watermark': bool(data.get('watermark')),
+            'disableCopy': bool(data.get('disableCopy')),
+            'disableRightClick': bool(data.get('disableRightClick')),
+        })
+        return jsonify({'success': True, 'settings': load_security_settings()})
+    except Exception as e:
+        print(f'Set security settings error: {e}')
         return jsonify({'error': 'שגיאה'}), 500
 
 # ==================== ARCHIVE & STATUS ====================
