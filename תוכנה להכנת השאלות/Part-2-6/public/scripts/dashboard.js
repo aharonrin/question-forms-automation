@@ -119,24 +119,25 @@ class Dashboard {
     wizardLanguageStep() {
         const cur = this.wizard.data.language;
         const ql = this.wizard.data.questionsLanguage;
-        const btn = (v, l) => `<button type="button" onclick="dashboard.wizardSetLang('${v}')" class="btn-secondary" style="${cur === v ? 'background:#764ba2;color:#fff;' : ''}">${l}</button>`;
+        const sysBtn = (v, l) => `<button type="button" onclick="dashboard.wizardSetLang('${v}')" class="btn-secondary" style="${cur === v ? 'background:#764ba2;color:#fff;' : ''}">${l}</button>`;
+        const qBtn = (v, l) => `<button type="button" onclick="dashboard.wizardSetQLang('${v}')" class="btn-secondary" style="${ql === v ? 'background:#764ba2;color:#fff;' : ''}">${l}</button>`;
         return `
             <p>בחר את שפת המערכת ואת שפת השאלון.</p>
             <label style="font-weight:600;">שפת המערכת</label>
-            <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${btn('he', 'עברית')}${btn('en', 'English')}${btn('yi', 'אידיש')}</div>
+            <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${sysBtn('he', 'עברית')}${sysBtn('en', 'English')}${sysBtn('yi', 'אידיש')}</div>
             <label style="font-weight:600;">שפת השאלון</label>
-            <select id="wizQLang" style="display:block; margin-top:.4rem; width:220px;">
-                <option value="he" ${ql === 'he' ? 'selected' : ''}>עברית</option>
-                <option value="en" ${ql === 'en' ? 'selected' : ''}>אנגלית</option>
-                <option value="yi" ${ql === 'yi' ? 'selected' : ''}>אידיש</option>
-            </select>
+            <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${qBtn('he', 'עברית')}${qBtn('en', 'אנגלית')}${qBtn('yi', 'אידיש')}</div>
         `;
     }
 
     wizardSetLang(v) {
-        const ql = document.getElementById('wizQLang'); if (ql) this.wizard.data.questionsLanguage = ql.value;
         this.wizard.data.language = v;
         if (typeof i18n !== 'undefined') i18n.setLang(v);  // live switch (triggers renderWizard via onChange)
+        this.renderWizard();
+    }
+
+    wizardSetQLang(v) {
+        this.wizard.data.questionsLanguage = v;
         this.renderWizard();
     }
 
@@ -157,8 +158,15 @@ class Dashboard {
         const esc = (s) => (s || '').toString().replace(/"/g, '&quot;');
         const txt = (k, label) => `<div class="form-group"><label>${label}${star(k)}</label><input type="text" id="wd_${k}" value="${esc(p[k])}"></div>`;
         const sel = (k, label, opts) => `<div class="form-group"><label>${label}${star(k)}</label><select id="wd_${k}">${opts.map(o => `<option value="${o.v}" ${p[k] === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}</select></div>`;
+        const titleSel = (k, label, opts) => `<div class="form-group" style="width:7.5rem;"><label style="font-size:.85rem;">${label}</label><select id="wd_${k}" style="width:100%;"><option value="">—</option>${opts.map(o => `<option value="${esc(o)}" ${p[k] === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
+        const titlesBefore = ['הבה"ח', "הב'", 'הרב', 'הרה"ג', 'הרה"צ', 'האדמו"ר', 'הר"ר', 'מר', "גב'"];
+        const titlesAfter = ['ני"ו', 'הי"ו', 'שליט"א', 'ז"ל', 'זצ"ל'];
         return `
             <p>מלא את הפרטים האישיים שלך. שדות עם <span style="color:#dc2626;">*</span> הם חובה.</p>
+            <div style="display:flex; gap:.5rem; margin-bottom:.5rem;">
+                ${titleSel('titleBefore', 'תואר לפני השם', titlesBefore)}
+                ${titleSel('titleAfter', 'תואר אחרי השם', titlesAfter)}
+            </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
                 ${txt('firstName', 'שם פרטי')}
                 ${txt('lastName', 'שם משפחה')}
@@ -184,7 +192,7 @@ class Dashboard {
     }
 
     captureWizardDetails() {
-        const keys = ['firstName', 'lastName', 'fatherName', 'motherName', 'gender', 'maritalStatus', 'cellPhone', 'homePhone', 'city', 'occupation'];
+        const keys = ['titleBefore', 'titleAfter', 'firstName', 'lastName', 'fatherName', 'motherName', 'gender', 'maritalStatus', 'cellPhone', 'homePhone', 'city', 'occupation'];
         const p = this.wizard.data.profile;
         keys.forEach(k => { const el = document.getElementById('wd_' + k); if (el) p[k] = el.value.trim(); });
         if (p.cellPhone) p.phone = p.cellPhone;
@@ -192,7 +200,6 @@ class Dashboard {
 
     wizardBack() {
         const stepId = this.wizard.steps[this.wizard.step];
-        if (stepId === 'language') { const ql = document.getElementById('wizQLang'); if (ql) this.wizard.data.questionsLanguage = ql.value; }
         if (stepId === 'details') this.captureWizardDetails();
         this.wizard.step = Math.max(0, this.wizard.step - 1);
         this.renderWizard();
@@ -203,7 +210,6 @@ class Dashboard {
         const stepId = w.steps[w.step];
 
         if (stepId === 'language') {
-            const ql = document.getElementById('wizQLang'); if (ql) w.data.questionsLanguage = ql.value;
             try {
                 await fetch('/api/users/me/language', {
                     method: 'PUT',
