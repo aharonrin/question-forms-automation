@@ -2344,6 +2344,7 @@ class Dashboard {
             { v: 'phone',    l: this.t('qtopt_phone') },
             { v: 'date',     l: this.t('qtopt_date') },
             { v: 'rating',   l: this.t('qtopt_rating') },
+            { v: 'list',     l: 'בחירה מתוך רשימה' },
         ];
         const curType = question ? question.type : 'text';
         const curLang = question ? (question.language || 'he') : (typeof i18n !== 'undefined' ? i18n.lang : 'he');
@@ -2356,6 +2357,16 @@ class Dashboard {
             catOptionsHtml += catOption(c);
             categories.filter(s => s.parentId === c.categoryId).forEach(s => catOptionsHtml += catOption(s));
         });
+
+        // Approver level (default main_admin) + follow-up question options
+        let allQuestions = [];
+        try { const qd = await (await fetch('/api/questions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json(); allQuestions = Array.isArray(qd) ? qd : (qd.questions || []); } catch {}
+        const QF_USER_TYPES = ['main_admin', 'admin', 'community_admin', 'community_support', 'matchmaker', 'medical_expert', 'medical_matchmaker', 'recommender', 'candidate', 'parent', 'senior_matchmaker', 'rabbinical_matchmaker'];
+        const curApprover = (question && question.approverType) || 'main_admin';
+        const approverOptions = QF_USER_TYPES.map(ut => `<option value="${ut}" ${curApprover === ut ? 'selected' : ''}>${this.getUserTypeLabel(ut)}</option>`).join('');
+        const curFollowUp = (question && question.followUpTo) || '';
+        const followUpOptions = allQuestions.filter(q => !question || q.questionId !== question.questionId).map(q => `<option value="${q.questionId}" ${curFollowUp === q.questionId ? 'selected' : ''}>${this._esc((q.text || '').slice(0, 40))}</option>`).join('');
+        const eqv = (v) => (v == null ? '' : String(v)).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
         contentContainer.innerHTML = `
             <div class="card">
@@ -2383,6 +2394,34 @@ class Dashboard {
                     </div>
                     <div id="questionExtras"></div>
                     <div class="form-group">
+                        <label>רמת חשיבות (0-10, לא חובה)</label>
+                        <input type="number" id="questionImportance" min="0" max="10" value="${question && question.importance != null ? question.importance : ''}" style="width:100px;">
+                    </div>
+                    <div class="form-group">
+                        <label>רמת מאשר (מי מאשר את השאלה)</label>
+                        <select id="questionApprover">${approverOptions}</select>
+                    </div>
+                    <div class="form-group">
+                        <label>שאלת המשך לשאלה (לא חובה)</label>
+                        <select id="questionFollowUp"><option value="">— אינה שאלת המשך —</option>${followUpOptions}</select>
+                    </div>
+                    <div class="form-group">
+                        <label>הסבר לשאלה (לא חובה)</label>
+                        <input type="text" id="questionExplanation" value="${eqv(question && question.explanation)}">
+                    </div>
+                    <div class="form-group">
+                        <label>מטרת השאלה (לא חובה)</label>
+                        <input type="text" id="questionPurpose" value="${eqv(question && question.purpose)}">
+                    </div>
+                    <div class="form-group">
+                        <label>הודעת מלל מצורפת (לא חובה)</label>
+                        <input type="text" id="questionAttachText" value="${eqv(question && question.attachmentText)}">
+                    </div>
+                    <div class="form-group">
+                        <label>קישור למסמך/תמונה/סרטון (לא חובה)</label>
+                        <input type="text" id="questionAttachUrl" value="${eqv(question && question.attachmentUrl)}" style="direction:ltr;">
+                    </div>
+                    <div class="form-group">
                         <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
                             <input type="checkbox" id="questionRequired" ${!question || question.required ? 'checked' : ''} style="width:18px; height:18px;">
                             ${this.t('required_question')}
@@ -2406,7 +2445,7 @@ class Dashboard {
             e.preventDefault();
             const type = document.getElementById('questionType').value;
             let options = [];
-            if (type === 'multiple') {
+            if (type === 'multiple' || type === 'list') {
                 options = [...document.querySelectorAll('.option-input')].map(i => i.value.trim()).filter(Boolean);
                 if (options.length < 2) {
                     this.showMessage(this.t('multiple_min'), 'error', 'questionMessage');
@@ -2415,13 +2454,21 @@ class Dashboard {
             } else if (type === 'yes-no') {
                 options = ['כן', 'לא'];
             }
+            const impVal = document.getElementById('questionImportance').value;
             const body = {
                 text: document.getElementById('questionText').value,
                 categoryId: document.getElementById('questionCategory').value,
                 type: type,
                 options: options,
                 language: document.getElementById('questionLanguage').value,
-                required: document.getElementById('questionRequired').checked
+                required: document.getElementById('questionRequired').checked,
+                importance: impVal === '' ? null : parseInt(impVal),
+                approverType: document.getElementById('questionApprover').value,
+                followUpTo: document.getElementById('questionFollowUp').value || '',
+                explanation: document.getElementById('questionExplanation').value.trim(),
+                purpose: document.getElementById('questionPurpose').value.trim(),
+                attachmentText: document.getElementById('questionAttachText').value.trim(),
+                attachmentUrl: document.getElementById('questionAttachUrl').value.trim()
             };
             if (type === 'date') {
                 const dc = document.getElementById('dateCalendarPref');
@@ -2450,7 +2497,7 @@ class Dashboard {
         const extras = document.getElementById('questionExtras');
         const draft = this._questionDraft || { options: [], dateCalendar: 'both' };
 
-        if (type === 'multiple') {
+        if (type === 'multiple' || type === 'list') {
             const opts = draft.options.length ? draft.options : ['', ''];
             extras.innerHTML = `
                 <div class="form-group" style="background:#f9fafb; padding:1rem; border-radius:5px;">

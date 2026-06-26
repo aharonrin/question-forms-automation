@@ -1376,6 +1376,14 @@ def create_question():
             'required': required,
             'dateCalendar': date_calendar,
             'language': language,
+            'importance': data.get('importance'),
+            'approverType': data.get('approverType', 'main_admin'),
+            'approved': False,
+            'followUpTo': data.get('followUpTo', ''),
+            'explanation': (data.get('explanation') or '').strip(),
+            'purpose': (data.get('purpose') or '').strip(),
+            'attachmentText': (data.get('attachmentText') or '').strip(),
+            'attachmentUrl': (data.get('attachmentUrl') or '').strip(),
             'createdAt': datetime.now().isoformat(),
             'createdBy': payload['userId']
         }
@@ -1426,6 +1434,9 @@ def update_question(question_id):
             question['dateCalendar'] = data['dateCalendar']
         if 'language' in data:
             question['language'] = data['language']
+        for f in ('importance', 'approverType', 'followUpTo', 'explanation', 'purpose', 'attachmentText', 'attachmentUrl'):
+            if f in data:
+                question[f] = data[f]
         # yes/no questions always present כן/לא
         if question.get('type') == 'yes-no':
             question['options'] = ['כן', 'לא']

@@ -179,7 +179,8 @@ class Questionnaire {
             'number': 'number',
             'phone': 'phone',
             'date': 'date',
-            'rating': 'multiple_choice'
+            'rating': 'multiple_choice',
+            'list': 'list'
         };
         return typeMap[type] || 'short_text';
     }
@@ -278,6 +279,9 @@ class Questionnaire {
                 break;
             case 'multiple_choice':
                 this.renderMultipleChoice(answerArea, question);
+                break;
+            case 'list':
+                this.renderListInput(answerArea, question);
                 break;
             case 'number':
                 this.renderNumberInput(answerArea, question);
@@ -434,6 +438,18 @@ class Questionnaire {
                 e.target.closest('.answer-label').classList.add('selected');
                 document.getElementById('btnNext').disabled = false;
             });
+        });
+    }
+
+    renderListInput(container, question) {
+        const self = this;
+        const saved = this.answers[question.id] || '';
+        const opts = question.options || [];
+        container.innerHTML = `<select class="text-input" id="answer_${question.id}"><option value="">— בחר מהרשימה —</option>${opts.map(o => `<option value="${o}" ${saved === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+        const sel = container.querySelector(`#answer_${question.id}`);
+        sel.addEventListener('change', function (e) {
+            self.saveAnswer(question.id, e.target.value);
+            document.getElementById('btnNext').disabled = !self.isCurrentQuestionAnswered();
         });
     }
 
