@@ -1035,8 +1035,48 @@ class Dashboard {
                             <option value="rabbinical_matchmaker">שדכן רבני</option>
                         </select>
                     </div>
+
+                    <h3 style="margin:1.4rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">פרטים אישיים</h3>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem;">
+                        <div class="form-group"><label>תואר לפני השם</label><select id="nuTitleBefore"><option value="">—</option><option>הבה"ח</option><option>הב'</option><option>הרב</option><option>הרה"ג</option><option>הרה"צ</option><option>האדמו"ר</option><option>הר"ר</option><option>מר</option><option>גב'</option></select></div>
+                        <div class="form-group"><label>תואר אחרי השם המלא</label><select id="nuTitleAfter"><option value="">—</option><option>ני"ו</option><option>הי"ו</option><option>שליט"א</option><option>ז"ל</option><option>זצ"ל</option></select></div>
+                        <div class="form-group"><label>שם פרטי</label><input type="text" id="nuFirstName"></div>
+                        <div class="form-group"><label>שם משפחה</label><input type="text" id="nuLastName"></div>
+                        <div class="form-group"><label>שם האב</label><input type="text" id="nuFatherName"></div>
+                        <div class="form-group"><label>שם האם</label><input type="text" id="nuMotherName"></div>
+                        <div class="form-group"><label>שם נעורים של האם</label><input type="text" id="nuMotherMaiden"></div>
+                        <div class="form-group"><label>עיסוק</label><input type="text" id="nuOccupation"></div>
+                        <div class="form-group"><label>מין</label><select id="nuGender"><option value="">—</option><option value="male">זכר</option><option value="female">נקבה</option></select></div>
+                        <div class="form-group"><label>מצב אישי</label><select id="nuMarital"><option value="">—</option><option>רווק/ה</option><option>גרוש/ה</option><option>אלמן/ה</option><option>פרוד/ה</option><option>נשוי/ה</option></select></div>
+                    </div>
+
+                    <h3 style="margin:1.4rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">פרטי קשר</h3>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem;">
+                        <div class="form-group"><label>טלפון בבית</label><input type="text" id="nuHomePhone" style="direction:ltr;"></div>
+                        <div class="form-group"><label>פלאפון</label><input type="text" id="nuCell" style="direction:ltr;"></div>
+                        <div class="form-group"><label>פלאפון אב</label><input type="text" id="nuFatherCell" style="direction:ltr;"></div>
+                        <div class="form-group"><label>פלאפון אם</label><input type="text" id="nuMotherCell" style="direction:ltr;"></div>
+                        <div class="form-group"><label>איש קשר להצעות</label><input type="text" id="nuOffersContact"></div>
+                        <div class="form-group"><label>איש קשר לנושא הכלכלי</label><input type="text" id="nuFinancialContact"></div>
+                    </div>
+
+                    <h3 style="margin:1.4rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">כתובת</h3>
+                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:.6rem;">
+                        <div class="form-group"><label>עיר</label><input type="text" id="nuCity"></div>
+                        <div class="form-group"><label>כתובת (רחוב)</label><input type="text" id="nuAddress"></div>
+                        <div class="form-group"><label>מספר בניין</label><input type="text" id="nuBuilding"></div>
+                        <div class="form-group"><label>כניסה</label><input type="text" id="nuEntrance"></div>
+                        <div class="form-group"><label>קומה</label><input type="text" id="nuFloor"></div>
+                        <div class="form-group"><label>דירה</label><input type="text" id="nuApartment"></div>
+                    </div>
+
+                    <div style="display:flex; gap:1.5rem; margin:1rem 0; flex-wrap:wrap;">
+                        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="nuMedical"> 🏥 סימון כתיק רפואי</label>
+                        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="nuRabbinical"> 📜 סימון כמועמד רבני</label>
+                    </div>
+
                     <p style="color: #555; font-size: 0.85rem; background: #fef3c7; padding: 0.75rem; border-radius: 5px; margin-bottom: 1rem;">
-                        ⚠️ הסיסמא הראשונית תהיה מספר הזיהוי. בכניסה הראשונה המשתמש יידרש להחליף סיסמא לסיסמא חזקה.
+                        ⚠️ הסיסמא הראשונית תהיה מספר הזיהוי. בכניסה הראשונה המשתמש יידרש להחליף סיסמא לסיסמא חזקה. ניתן להוסיף תמונות/מסמכים לאחר יצירת המשתמש.
                     </p>
                     <button type="submit" class="btn-primary">✅ יצור משתמש</button>
                     <button type="button" class="btn-secondary" onclick="dashboard.showUsersView()">ביטול</button>
@@ -1052,6 +1092,24 @@ class Dashboard {
             const idNumber = document.getElementById('newUserIdNumber').value.trim();
             const email = document.getElementById('newUserEmail').value;
             const userType = document.getElementById('newUserType').value;
+
+            const val = (id) => (document.getElementById(id)?.value || '').trim();
+            const chk = (id) => document.getElementById(id)?.checked || false;
+            const cell = val('nuCell');
+            const profile = {
+                idNumber,
+                titleBefore: val('nuTitleBefore'), titleAfter: val('nuTitleAfter'),
+                firstName: val('nuFirstName'), lastName: val('nuLastName'),
+                fatherName: val('nuFatherName'), motherName: val('nuMotherName'),
+                motherMaidenName: val('nuMotherMaiden'),
+                gender: val('nuGender'), maritalStatus: val('nuMarital'), occupation: val('nuOccupation'),
+                homePhone: val('nuHomePhone'), cellPhone: cell, phone: cell,
+                fatherCell: val('nuFatherCell'), motherCell: val('nuMotherCell'),
+                offersContact: val('nuOffersContact'), financialContact: val('nuFinancialContact'),
+                city: val('nuCity'), address: val('nuAddress'), buildingNumber: val('nuBuilding'),
+                entrance: val('nuEntrance'), floor: val('nuFloor'), apartment: val('nuApartment'),
+                isMedicalFile: chk('nuMedical'), isRabbinical: chk('nuRabbinical')
+            };
 
             if (!/^[A-Za-z][A-Za-z0-9]{2,}$/.test(username)) {
                 this.showMessage('שם משתמש חייב להיות באותיות אנגליות (ומספרים), לפחות 3 תווים, ולהתחיל באות', 'error', 'createUserMessage');
@@ -1073,7 +1131,8 @@ class Dashboard {
                         username,
                         idNumber,
                         email,
-                        userType
+                        userType,
+                        profile
                     })
                 });
 

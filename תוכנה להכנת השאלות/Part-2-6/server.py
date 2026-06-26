@@ -387,6 +387,10 @@ def create_user():
 
         password = id_number
 
+        if not isinstance(profile, dict):
+            profile = {}
+        profile.setdefault('idNumber', id_number)   # keep the identifier on the profile
+
         new_user = {
             'userId': str(uuid4()),
             'username': username,
@@ -478,6 +482,7 @@ def get_user(user_id):
             'email': user['email'],
             'userType': user['userType'],
             'profile': user['profile'],
+            'permissions': user.get('permissions', []),
             'status': user['status'],
             'createdAt': user['createdAt']
         })
