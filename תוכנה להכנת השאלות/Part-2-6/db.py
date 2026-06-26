@@ -90,6 +90,14 @@ def save_uploads_meta(v):               _save('uploads_meta', v)
 def load_required_user_fields():        return _load('required_user_fields', [])
 def save_required_user_fields(v):       _save('required_user_fields', v)
 
+# Recommendations (part 4). Each: {recommendationId, recommendedName, recommendedUserId,
+# recommenderUserId, recommenderName, recommenderDetails, relationship, topic, content, notes,
+# visibility{everyone,audienceTypes,audienceUsers}, editors[], status(draft|pending|published|archived),
+# publishTiming(immediate|future|limited), publishStart, publishEnd, duration(forever|period),
+# reliabilityRating, ratedBy, createdBy, createdAt, updatedAt}
+def load_recommendations():             return _load('recommendations', [])
+def save_recommendations(v):            _save('recommendations', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)

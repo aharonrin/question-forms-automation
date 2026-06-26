@@ -44,6 +44,7 @@ from db import (
     load_field_visibility_defaults, save_field_visibility_defaults,
     load_uploads_meta, save_uploads_meta,
     load_required_user_fields, save_required_user_fields,
+    load_recommendations, save_recommendations,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -898,6 +899,241 @@ def delete_visibility_group(group_id):
     except Exception as e:
         print(f'Delete visibility group error: {e}')
         return jsonify({'error': 'שגיאה במחיקת קבוצת נראות'}), 500
+
+# ==================== RECOMMENDATIONS (part 4) ====================
+
+def can_view_recommendation(rec, payload):
+    """Resolve whether the caller may view a recommendation."""
+    if not payload or not rec:
+        return False
+    if payload.get('userType') == 'main_admin':
+        return True
+    uid = payload.get('userId')
+    if uid and uid in (rec.get('recommenderUserId'), rec.get('recommendedUserId')):
+        return True   # creator and the recommended person always see it
+    if uid in (rec.get('editors') or []):
+        return True
+    status = rec.get('status')
+    if status in ('draft', 'pending'):
+        return has_permission(payload, 'approve_recommendation')   # only approvers see unpublished
+    if status == 'archived':
+        return has_permission(payload, 'archive_recommendation')
+    vis = rec.get('visibility') or {}                              # published -> check the audience
+    if vis.get('everyone'):
+        return True
+    if payload.get('userType') in (vis.get('audienceTypes') or []):
+        return True
+    if uid in (vis.get('audienceUsers') or []):
+        return True
+    return False
+
+def can_edit_recommendation(rec, payload):
+    if not payload or not rec:
+        return False
+    if payload.get('userType') == 'main_admin':
+        return True
+    uid = payload.get('userId')
+    return uid == rec.get('recommenderUserId') or uid in (rec.get('editors') or [])
+
+@app.route('/api/recommendations', methods=['POST'])
+def add_recommendation_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'add_recommendation'):
+            return jsonify({'error': 'אין לך הרשאה להוסיף המלצה'}), 403
+        data = request.get_json() or {}
+        if not (data.get('content') or '').strip():
+            return jsonify({'error': 'חובה למלא את תוכן ההמלצה'}), 400
+        vis = data.get('visibility') or {}
+        rec = {
+            'recommendationId': 'rec_' + uuid4().hex[:10],
+            'recommendedName': (data.get('recommendedName') or '').strip(),
+            'recommendedUserId': data.get('recommendedUserId') or None,
+            'recommenderUserId': payload['userId'],
+            'recommenderName': (data.get('recommenderName') or '').strip(),
+            'recommenderDetails': data.get('recommenderDetails') or {},
+            'relationship': (data.get('relationship') or '').strip(),
+            'topic': (data.get('topic') or '').strip(),
+            'content': data['content'].strip(),
+            'notes': (data.get('notes') or '').strip(),
+            'visibility': {
+                'everyone': bool(vis.get('everyone')),
+                'audienceTypes': vis.get('audienceTypes') or [],
+                'audienceUsers': vis.get('audienceUsers') or [],
+            },
+            'editors': data.get('editors') or [],
+            'status': 'pending',
+            'publishTiming': data.get('publishTiming') or 'immediate',
+            'publishStart': data.get('publishStart') or None,
+            'publishEnd': data.get('publishEnd') or None,
+            'duration': data.get('duration') or 'forever',
+            'reliabilityRating': None,
+            'ratedBy': None,
+            'createdBy': payload['userId'],
+            'createdAt': datetime.now().isoformat(),
+            'updatedAt': datetime.now().isoformat(),
+        }
+        recs = load_recommendations()
+        recs.append(rec)
+        save_recommendations(recs)
+        return jsonify({'success': True, 'message': 'ההמלצה נשמרה ונשלחה לאישור', 'recommendation': rec}), 201
+    except Exception as e:
+        print(f'Add recommendation error: {e}')
+        return jsonify({'error': 'שגיאה בהוספת המלצה'}), 500
+
+@app.route('/api/recommendations', methods=['GET'])
+def list_recommendations_route():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        qr = (request.args.get('recommendedName') or '').strip().lower()
+        qm = (request.args.get('recommenderName') or '').strip().lower()
+        qt = (request.args.get('topic') or '').strip().lower()
+        out = []
+        for r in load_recommendations():
+            if not can_view_recommendation(r, payload):
+                continue
+            if qr and qr not in (r.get('recommendedName') or '').lower():
+                continue
+            if qm and qm not in (r.get('recommenderName') or '').lower():
+                continue
+            if qt and qt not in (r.get('topic') or '').lower():
+                continue
+            out.append(r)
+        out.sort(key=lambda r: r.get('createdAt', ''), reverse=True)
+        return jsonify({'recommendations': out})
+    except Exception as e:
+        print(f'List recommendations error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת המלצות'}), 500
+
+@app.route('/api/recommendations/<rec_id>', methods=['GET'])
+def get_recommendation_route(rec_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        rec = next((r for r in load_recommendations() if r['recommendationId'] == rec_id), None)
+        if not rec:
+            return jsonify({'error': 'המלצה לא נמצאה'}), 404
+        if not can_view_recommendation(rec, payload):
+            return jsonify({'error': 'אין לך הרשאה לצפות בהמלצה זו'}), 403
+        return jsonify(rec)
+    except Exception as e:
+        print(f'Get recommendation error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת המלצה'}), 500
+
+@app.route('/api/recommendations/<rec_id>/publish', methods=['POST'])
+def publish_recommendation_route(rec_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not (has_permission(payload, 'publish_recommendation') or has_permission(payload, 'approve_recommendation')):
+            return jsonify({'error': 'אין לך הרשאה לאשר/לפרסם המלצה'}), 403
+        recs = load_recommendations()
+        rec = next((r for r in recs if r['recommendationId'] == rec_id), None)
+        if not rec:
+            return jsonify({'error': 'המלצה לא נמצאה'}), 404
+        rec['status'] = 'published'
+        rec['publishedAt'] = datetime.now().isoformat()
+        rec['updatedAt'] = datetime.now().isoformat()
+        save_recommendations(recs)
+        return jsonify({'success': True, 'message': 'ההמלצה פורסמה'})
+    except Exception as e:
+        print(f'Publish recommendation error: {e}')
+        return jsonify({'error': 'שגיאה בפרסום המלצה'}), 500
+
+@app.route('/api/recommendations/<rec_id>', methods=['DELETE'])
+def delete_recommendation_route(rec_id):
+    """mode = publication (unpublish) | archive | full (remove entirely)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        mode = request.args.get('mode', 'archive')
+        recs = load_recommendations()
+        rec = next((r for r in recs if r['recommendationId'] == rec_id), None)
+        if not rec:
+            return jsonify({'error': 'המלצה לא נמצאה'}), 404
+
+        if mode == 'publication':
+            if not (has_permission(payload, 'delete_recommendation') or can_edit_recommendation(rec, payload)):
+                return jsonify({'error': 'אין הרשאה'}), 403
+            rec['status'] = 'pending'
+        elif mode == 'archive':
+            if not (has_permission(payload, 'archive_recommendation') or can_edit_recommendation(rec, payload)):
+                return jsonify({'error': 'אין הרשאה'}), 403
+            rec['status'] = 'archived'
+        else:
+            if not has_permission(payload, 'delete_recommendation'):
+                return jsonify({'error': 'אין הרשאה למחיקה מלאה'}), 403
+            save_recommendations([r for r in recs if r['recommendationId'] != rec_id])
+            return jsonify({'success': True, 'message': 'ההמלצה נמחקה לגמרי'})
+        rec['updatedAt'] = datetime.now().isoformat()
+        save_recommendations(recs)
+        msg = 'ההמלצה הוסרה מפרסום' if mode == 'publication' else 'ההמלצה הועברה לארכיון'
+        return jsonify({'success': True, 'message': msg})
+    except Exception as e:
+        print(f'Delete recommendation error: {e}')
+        return jsonify({'error': 'שגיאה במחיקת המלצה'}), 500
+
+@app.route('/api/recommendations/<rec_id>/viewers', methods=['PUT'])
+def set_recommendation_viewers_route(rec_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        recs = load_recommendations()
+        rec = next((r for r in recs if r['recommendationId'] == rec_id), None)
+        if not rec:
+            return jsonify({'error': 'המלצה לא נמצאה'}), 404
+        if not (has_permission(payload, 'set_recommendation_viewers') or can_edit_recommendation(rec, payload)):
+            return jsonify({'error': 'אין לך הרשאה לקבוע מורשי צפייה'}), 403
+        data = request.get_json() or {}
+        vis = data.get('visibility') or {}
+        rec['visibility'] = {
+            'everyone': bool(vis.get('everyone')),
+            'audienceTypes': vis.get('audienceTypes') or [],
+            'audienceUsers': vis.get('audienceUsers') or [],
+        }
+        if 'editors' in data:
+            rec['editors'] = data['editors'] or []
+        rec['updatedAt'] = datetime.now().isoformat()
+        save_recommendations(recs)
+        return jsonify({'success': True, 'message': 'מורשי הצפייה עודכנו', 'visibility': rec['visibility']})
+    except Exception as e:
+        print(f'Set viewers error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון מורשי צפייה'}), 500
+
+@app.route('/api/recommendations/<rec_id>/reliability', methods=['PUT'])
+def rate_recommendation_route(rec_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'rate_recommendation_reliability'):
+            return jsonify({'error': 'אין לך הרשאה לדרג אמינות המלצה'}), 403
+        recs = load_recommendations()
+        rec = next((r for r in recs if r['recommendationId'] == rec_id), None)
+        if not rec:
+            return jsonify({'error': 'המלצה לא נמצאה'}), 404
+        try:
+            rating = int((request.get_json() or {}).get('rating'))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'דירוג חייב להיות מספר'}), 400
+        if rating < 0 or rating > 10:
+            return jsonify({'error': 'דירוג חייב להיות בין 0 ל-10'}), 400
+        rec['reliabilityRating'] = rating
+        rec['ratedBy'] = payload['userId']
+        rec['updatedAt'] = datetime.now().isoformat()
+        save_recommendations(recs)
+        return jsonify({'success': True, 'message': 'דירוג האמינות נשמר', 'rating': rating})
+    except Exception as e:
+        print(f'Rate recommendation error: {e}')
+        return jsonify({'error': 'שגיאה בדירוג המלצה'}), 500
 
 # ==================== QUESTIONS & CATEGORIES ====================
 

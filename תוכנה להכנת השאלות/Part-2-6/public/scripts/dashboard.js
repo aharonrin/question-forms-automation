@@ -409,6 +409,7 @@ class Dashboard {
             { id: 'questions',       icon: '❓', label: T('nav_questions'),       perms: ['add_question', 'edit_question', 'approve_question', 'access_question_builder'] },
             { id: 'candidates',      icon: '👫', label: T('nav_candidates'),      perms: ['add_candidate', 'view_public_profile', 'view_private_profile'] },
             { id: 'matches',         icon: '💑', label: T('nav_matches'),         perms: ['request_group_match', 'request_private_match', 'send_offers'] },
+            { id: 'recommendations', icon: '💬', label: T('nav_recommendations'), perms: ['add_recommendation', 'search_recommendations', 'approve_recommendation'] },
             { id: 'archive',         icon: '🏛️', label: T('nav_archive'),         perms: ['change_candidate_status', 'approve_candidate_status'] },
             { id: 'visibility-groups', icon: '👁️', label: T('nav_visibility_groups'), perms: ['manage_visibility_groups'] },
             { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
@@ -503,6 +504,9 @@ class Dashboard {
                 break;
             case 'visibility-groups':
                 this.showVisibilityGroupsManager();
+                break;
+            case 'recommendations':
+                this.showRecommendationsView();
                 break;
             case 'my-profile':
                 this.showMyCandidateProfile();
@@ -1238,6 +1242,207 @@ class Dashboard {
         } catch (e) {
             alert('❌ ' + e.message);
         }
+    }
+
+    // ===== Recommendations system (part 4) =====
+    REC_USER_TYPES() { return ['admin', 'matchmaker', 'medical_matchmaker', 'medical_expert', 'recommender', 'candidate', 'parent', 'senior_matchmaker', 'rabbinical_matchmaker']; }
+
+    showRecommendationsView() {
+        const T = (k) => this.t(k);
+        const cc = document.getElementById('contentContainer');
+        const canAdd = auth.hasPermission('add_recommendation');
+        cc.innerHTML = `
+            <div class="card">
+                <h2>${T('nav_recommendations')}</h2>
+                ${canAdd ? `<button class="btn-primary" onclick="dashboard.showAddRecommendationForm()">➕ הוספת המלצה</button>` : ''}
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr auto; gap:.5rem; align-items:end; margin:1rem 0; background:#f9fafb; padding:.8rem; border-radius:8px;">
+                    <div><label style="font-size:.85rem;">שם המומלץ</label><input id="recQRecommended" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">שם הממליץ</label><input id="recQRecommender" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">נושא</label><input id="recQTopic" style="width:100%;"></div>
+                    <button class="btn-secondary" onclick="dashboard.loadRecommendations()">🔍 חיפוש</button>
+                </div>
+                <div id="recList"><p>📋 ${T('loading')}</p></div>
+            </div>
+        `;
+        this.loadRecommendations();
+    }
+
+    async loadRecommendations() {
+        const cont = document.getElementById('recList');
+        const g = (id) => (document.getElementById(id)?.value || '').trim();
+        const qs = new URLSearchParams();
+        if (g('recQRecommended')) qs.set('recommendedName', g('recQRecommended'));
+        if (g('recQRecommender')) qs.set('recommenderName', g('recQRecommender'));
+        if (g('recQTopic')) qs.set('topic', g('recQTopic'));
+        try {
+            const res = await fetch('/api/recommendations?' + qs.toString(), { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this._recCache = data.recommendations || [];
+            cont.innerHTML = this._recCache.length
+                ? this._recCache.map(r => this.recCardHtml(r)).join('')
+                : '<p style="color:#888;">לא נמצאו המלצות.</p>';
+        } catch (e) { cont.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    recStatusBadge(s) {
+        const m = { draft: ['📝 טיוטה', '#6b7280'], pending: ['🟡 ממתין לאישור', '#d97706'], published: ['🟢 פורסם', '#059669'], archived: ['🗄️ ארכיון', '#6b7280'] };
+        const [t, c] = m[s] || [s, '#6b7280'];
+        return `<span style="color:${c}; font-weight:600; font-size:.85rem;">${t}</span>`;
+    }
+
+    recCardHtml(r) {
+        const esc = (s) => (s || '').toString().replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+        const id = r.recommendationId;
+        const A = [];
+        if (r.status === 'pending' && (auth.hasPermission('approve_recommendation') || auth.hasPermission('publish_recommendation')))
+            A.push(`<button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.recPublish('${id}')">✅ אישור ופרסום</button>`);
+        if (r.status === 'published')
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recDelete('${id}','publication')">⤺ הסר מפרסום</button>`);
+        if (r.status !== 'archived' && auth.hasPermission('archive_recommendation'))
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recDelete('${id}','archive')">🗄️ לארכיון</button>`);
+        if (auth.hasPermission('set_recommendation_viewers'))
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recViewers('${id}')">👁️ מורשי צפייה</button>`);
+        if (auth.hasPermission('rate_recommendation_reliability'))
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recRate('${id}')">⭐ דרג אמינות</button>`);
+        if (auth.hasPermission('delete_recommendation'))
+            A.push(`<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.recDelete('${id}','full')">🗑️ מחק</button>`);
+        const rel = (r.reliabilityRating != null) ? `<span style="font-size:.85rem; color:#b45309;">⭐ אמינות ${r.reliabilityRating}/10</span>` : '';
+        const content = esc(r.content || '');
+        return `
+            <div style="border:1px solid #e5e7eb; border-radius:8px; padding:1rem; margin-bottom:.7rem; background:#fff;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem;">
+                    <strong>${esc(r.topic) || '(ללא נושא)'}</strong>
+                    <div style="display:flex; gap:.7rem; align-items:center;">${rel}${this.recStatusBadge(r.status)}</div>
+                </div>
+                <div style="color:#555; font-size:.9rem; margin:.3rem 0;">
+                    מומלץ: <strong>${esc(r.recommendedName) || '—'}</strong> · ממליץ: <strong>${esc(r.recommenderName) || '—'}</strong>
+                    ${r.relationship ? ` · קשר: ${esc(r.relationship)}` : ''}
+                </div>
+                <div style="color:#333; white-space:pre-wrap; margin:.4rem 0;">${content.slice(0, 350)}${content.length > 350 ? '…' : ''}</div>
+                ${r.notes ? `<div style="color:#888; font-size:.85rem;">הערות: ${esc(r.notes)}</div>` : ''}
+                <div style="display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.6rem;">${A.join('')}</div>
+            </div>
+        `;
+    }
+
+    async recPublish(id) { if (confirm('לאשר ולפרסם את ההמלצה?')) this._recAction(`/api/recommendations/${id}/publish`, 'POST'); }
+    async recDelete(id, mode) {
+        const msg = { publication: 'להסיר את ההמלצה מפרסום?', archive: 'להעביר את ההמלצה לארכיון?', full: 'למחוק את ההמלצה לגמרי? פעולה בלתי הפיכה!' }[mode];
+        if (confirm(msg)) this._recAction(`/api/recommendations/${id}?mode=${mode}`, 'DELETE');
+    }
+    async recRate(id) {
+        const v = prompt('דירוג אמינות ההמלצה (0-10):');
+        if (v !== null && v.trim() !== '') this._recAction(`/api/recommendations/${id}/reliability`, 'PUT', { rating: v.trim() });
+    }
+    async _recAction(url, method, body) {
+        try {
+            const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: body ? JSON.stringify(body) : undefined });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.loadRecommendations();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    showAddRecommendationForm() {
+        const u = auth.getUser(); const prof = u.profile || {};
+        const recName = [prof.titleBefore, prof.firstName, prof.lastName, prof.titleAfter].filter(Boolean).join(' ') || u.username;
+        const esc = (s) => (s || '').toString().replace(/"/g, '&quot;');
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card" style="max-width:720px;">
+                <h2>➕ הוספת המלצה</h2>
+                <div class="form-group"><label>שם המומלץ</label><input id="recRecommended" placeholder="שם מלא של המומלץ"></div>
+                <div class="form-group"><label>שם הממליץ</label><input id="recRecommender" value="${esc(recName)}"></div>
+                <div class="form-group"><label>הקשר בין הממליץ למומלץ (גילוי נאות)</label><input id="recRelationship" placeholder="לדוגמא: שכן / חבר / מלמד..."></div>
+                <div class="form-group"><label>נושא ההמלצה</label><input id="recTopic"></div>
+                <div class="form-group"><label>תוכן ההמלצה <span style="color:#dc2626;">*</span></label><textarea id="recContent" rows="5" style="width:100%;"></textarea></div>
+                <div class="form-group"><label>הערות</label><input id="recNotes"></div>
+                <h3 style="color:#764ba2; border-bottom:1px solid #eee;">מי רשאי לצפות?</h3>
+                <p style="font-size:.85rem; color:#888;">המומלץ והמנהל הראשי תמיד נכללים אוטומטית.</p>
+                <label style="display:flex; align-items:center; gap:.4rem; margin:.3rem 0;"><input type="checkbox" id="recEveryone" onchange="dashboard.recToggleEveryone()"> 🌍 גלוי לכל המשתמשים</label>
+                <div id="recTypesWrap" style="display:flex; flex-wrap:wrap; gap:.6rem; margin:.3rem 0;">
+                    ${this.REC_USER_TYPES().map(t => `<label style="display:inline-flex; align-items:center; gap:.3rem;"><input type="checkbox" class="recVisType" value="${t}"> ${this.getUserTypeLabel(t)}</label>`).join('')}
+                </div>
+                <h3 style="color:#764ba2; border-bottom:1px solid #eee;">תזמון פרסום</h3>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
+                    <div class="form-group"><label>זמן פרסום</label><select id="recTiming"><option value="immediate">מיידי</option><option value="future">עתידי</option><option value="limited">מוגבל בזמן</option></select></div>
+                    <div class="form-group"><label>משך הפרסום</label><select id="recDuration"><option value="forever">לתמיד</option><option value="period">לתקופה</option></select></div>
+                    <div class="form-group"><label>תאריך התחלה</label><input type="date" id="recStart"></div>
+                    <div class="form-group"><label>תאריך סיום</label><input type="date" id="recEnd"></div>
+                </div>
+                <div style="margin-top:1rem;">
+                    <button class="btn-primary" onclick="dashboard.submitRecommendation()">💾 שמירה ושליחה לאישור</button>
+                    <button class="btn-secondary" onclick="dashboard.showRecommendationsView()">ביטול</button>
+                </div>
+                <div id="recAddMessage" style="margin-top:.5rem;"></div>
+            </div>
+        `;
+    }
+
+    recToggleEveryone() {
+        const on = document.getElementById('recEveryone').checked;
+        document.getElementById('recTypesWrap').style.opacity = on ? '.4' : '1';
+        document.querySelectorAll('.recVisType').forEach(cb => cb.disabled = on);
+    }
+
+    async submitRecommendation() {
+        const g = (id) => (document.getElementById(id)?.value || '').trim();
+        const content = g('recContent');
+        if (!content) { this.showMessage('חובה למלא את תוכן ההמלצה', 'error', 'recAddMessage'); return; }
+        const body = {
+            recommendedName: g('recRecommended'), recommenderName: g('recRecommender'),
+            relationship: g('recRelationship'), topic: g('recTopic'), content, notes: g('recNotes'),
+            visibility: {
+                everyone: document.getElementById('recEveryone').checked,
+                audienceTypes: [...document.querySelectorAll('.recVisType:checked')].map(cb => cb.value),
+                audienceUsers: []
+            },
+            publishTiming: g('recTiming') || 'immediate', duration: g('recDuration') || 'forever',
+            publishStart: g('recStart') || null, publishEnd: g('recEnd') || null
+        };
+        try {
+            const res = await fetch('/api/recommendations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMessage('✅ ' + (data.message || 'נשמר'), 'success', 'recAddMessage');
+            setTimeout(() => this.showRecommendationsView(), 1200);
+        } catch (e) { this.showMessage(e.message, 'error', 'recAddMessage'); }
+    }
+
+    recViewers(id) {
+        const r = (this._recCache || []).find(x => x.recommendationId === id);
+        if (!r) return;
+        const vis = r.visibility || {};
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card" style="max-width:600px;">
+                <h2>👁️ מורשי צפייה — ${(r.topic || 'המלצה')}</h2>
+                <p style="font-size:.85rem; color:#888;">המומלץ והמנהל הראשי תמיד רואים.</p>
+                <label style="display:flex; align-items:center; gap:.4rem; margin:.4rem 0;"><input type="checkbox" id="rvEveryone" ${vis.everyone ? 'checked' : ''} onchange="dashboard.rvToggle()"> 🌍 גלוי לכל המשתמשים</label>
+                <div id="rvTypes" style="display:flex; flex-wrap:wrap; gap:.6rem; margin:.4rem 0;">
+                    ${this.REC_USER_TYPES().map(t => `<label style="display:inline-flex; align-items:center; gap:.3rem;"><input type="checkbox" class="rvType" value="${t}" ${(vis.audienceTypes || []).includes(t) ? 'checked' : ''}> ${this.getUserTypeLabel(t)}</label>`).join('')}
+                </div>
+                <div style="margin-top:1rem;">
+                    <button class="btn-primary" onclick="dashboard.saveRecViewers('${id}')">💾 שמירה</button>
+                    <button class="btn-secondary" onclick="dashboard.showRecommendationsView()">חזרה</button>
+                </div>
+                <div id="rvMessage" style="margin-top:.5rem;"></div>
+            </div>
+        `;
+        this.rvToggle();
+    }
+    rvToggle() {
+        const on = document.getElementById('rvEveryone').checked;
+        document.getElementById('rvTypes').style.opacity = on ? '.4' : '1';
+        document.querySelectorAll('.rvType').forEach(cb => cb.disabled = on);
+    }
+    async saveRecViewers(id) {
+        const body = { visibility: { everyone: document.getElementById('rvEveryone').checked, audienceTypes: [...document.querySelectorAll('.rvType:checked')].map(cb => cb.value), audienceUsers: [] } };
+        try {
+            const res = await fetch(`/api/recommendations/${id}/viewers`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showRecommendationsView();
+        } catch (e) { this.showMessage(e.message, 'error', 'rvMessage'); }
     }
 
     showCreateUserForm() {
