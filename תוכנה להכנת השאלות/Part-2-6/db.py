@@ -85,6 +85,11 @@ def save_field_visibility_defaults(v):  _save('field_visibility', v)
 def load_uploads_meta():                return _load('uploads_meta', [])
 def save_uploads_meta(v):               _save('uploads_meta', v)
 
+# Profile field keys that user 1 marks as mandatory. While any of these is empty
+# on a user's profile, the first-login wizard re-appears for that user. Default: none.
+def load_required_user_fields():        return _load('required_user_fields', [])
+def save_required_user_fields(v):       _save('required_user_fields', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)

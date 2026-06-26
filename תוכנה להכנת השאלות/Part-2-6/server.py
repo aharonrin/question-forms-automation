@@ -43,6 +43,7 @@ from db import (
     load_candidate_default_permissions, save_candidate_default_permissions,
     load_field_visibility_defaults, save_field_visibility_defaults,
     load_uploads_meta, save_uploads_meta,
+    load_required_user_fields, save_required_user_fields,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -267,7 +268,8 @@ def login():
                 'profile': user['profile'],
                 'permissions': user['permissions'],
                 'language': user.get('language', 'he'),
-                'mustChangePassword': user.get('mustChangePassword', False)
+                'mustChangePassword': user.get('mustChangePassword', False),
+                'wizardCompleted': user.get('wizardCompleted', False)
             }
         })
     except Exception as e:
@@ -519,6 +521,12 @@ def update_user_profile(user_id):
             user['profile']['phone'] = data['phone']
         if 'email' in data:
             user['email'] = data['email']
+        # Merge any additional profile fields sent as a `profile` object
+        if isinstance(data.get('profile'), dict):
+            user.setdefault('profile', {})
+            for k, v in data['profile'].items():
+                if k != 'idNumber' or not user['profile'].get('idNumber'):  # don't overwrite an existing id
+                    user['profile'][k] = v
 
         save_users(users)
 
@@ -558,6 +566,68 @@ def update_my_language():
     except Exception as e:
         print(f'Update language error: {e}')
         return jsonify({'error': 'שגיאה בעדכון שפה'}), 500
+
+# ---- First-login wizard ----
+
+@app.route('/api/users/me/wizard-complete', methods=['POST'])
+def complete_wizard():
+    """Mark the current user's first-login wizard as done. Optionally saves the
+    chosen questions language and any final profile fields in the same call."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+
+        data = request.get_json() or {}
+        users = load_users()
+        user = next((u for u in users if u['userId'] == payload['userId']), None)
+        if not user:
+            return jsonify({'error': 'משתמש לא נמצא'}), 404
+
+        user.setdefault('profile', {})
+        if isinstance(data.get('profile'), dict):
+            for k, v in data['profile'].items():
+                user['profile'][k] = v
+        if data.get('questionsLanguage'):
+            user['profile']['questionsLanguage'] = data['questionsLanguage']
+        if data.get('language'):
+            user['language'] = data['language']
+        user['wizardCompleted'] = True
+        save_users(users)
+        return jsonify({'success': True, 'message': 'ההגדרה הראשונית הושלמה', 'profile': user['profile']})
+    except Exception as e:
+        print(f'Complete wizard error: {e}')
+        return jsonify({'error': 'שגיאה בסיום ההגדרה הראשונית'}), 500
+
+@app.route('/api/settings/required-user-fields', methods=['GET'])
+def get_required_user_fields():
+    """Which profile fields user 1 marked mandatory (drives the wizard re-show)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify({'fields': load_required_user_fields()})
+    except Exception as e:
+        print(f'Get required fields error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת שדות חובה'}), 500
+
+@app.route('/api/settings/required-user-fields', methods=['PUT'])
+def set_required_user_fields():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_required_fields'):
+            return jsonify({'error': 'אין לך הרשאה לקבוע שדות חובה'}), 403
+        data = request.get_json() or {}
+        fields = data.get('fields', [])
+        if not isinstance(fields, list):
+            return jsonify({'error': 'פורמט שגוי'}), 400
+        save_required_user_fields(fields)
+        return jsonify({'success': True, 'fields': fields})
+    except Exception as e:
+        print(f'Set required fields error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון שדות חובה'}), 500
 
 @app.route('/api/users/<user_id>/permissions', methods=['PUT'])
 def update_user_permissions(user_id):

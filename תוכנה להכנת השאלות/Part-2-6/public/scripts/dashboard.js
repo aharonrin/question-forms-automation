@@ -32,11 +32,250 @@ class Dashboard {
         }
 
         const user = auth.getUser();
-        if (user.mustChangePassword) {
-            this.showForcePasswordChange();
+        if (await this.shouldShowWizard(user)) {
+            this.startWizard();
             return;
         }
 
+        this.setupUI();
+        this.buildNavigation();
+        this.showHomeView();
+    }
+
+    // ===== First-login setup wizard (intro/tour) =====
+    async shouldShowWizard(user) {
+        if (user.mustChangePassword) return true;          // new user's first login
+        if (user.wizardCompleted) {
+            // already done — only re-show if user 1 marked fields that are still empty
+            try {
+                const res = await fetch('/api/settings/required-user-fields', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+                const { fields } = await res.json();
+                const prof = user.profile || {};
+                return (fields || []).some(f => !prof[f]);
+            } catch { return false; }
+        }
+        return false;
+    }
+
+    async startWizard() {
+        const user = auth.getUser();
+        let required = [];
+        try {
+            const res = await fetch('/api/settings/required-user-fields', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            required = (await res.json()).fields || [];
+        } catch {}
+
+        this.wizard = {
+            step: 0,
+            required,
+            needsPassword: !!user.mustChangePassword,
+            passwordDone: false,
+            data: {
+                language: (typeof i18n !== 'undefined' ? i18n.lang : 'he'),
+                questionsLanguage: (user.profile && user.profile.questionsLanguage) || 'he',
+                profile: Object.assign({}, user.profile || {})
+            }
+        };
+        this.wizard.steps = ['language'];
+        if (this.wizard.needsPassword) this.wizard.steps.push('password');
+        this.wizard.steps.push('details', 'finish');
+
+        const hb = document.getElementById('homeBtn'); if (hb) hb.style.display = 'none';
+        const ud = document.getElementById('userDisplay'); if (ud) ud.innerHTML = `<div class="user-info"><span>${user.profile?.firstName || user.username}</span></div>`;
+        const lb = document.getElementById('logoutBtn');
+        if (lb) { if (typeof i18n !== 'undefined') lb.textContent = i18n.t('logout'); lb.onclick = () => { if (confirm('האם אתה בטוח שברצונך להתנתק?')) auth.logout(); }; }
+        if (typeof i18n !== 'undefined') i18n.onChange = () => this.renderWizard();
+
+        this.renderWizard();
+    }
+
+    renderWizard() {
+        const w = this.wizard;
+        const stepId = w.steps[w.step];
+        const titles = { language: 'שפה', password: 'שינוי סיסמא', details: 'פרטים אישיים', finish: 'סיום' };
+        let body = '';
+        if (stepId === 'language') body = this.wizardLanguageStep();
+        else if (stepId === 'password') body = this.wizardPasswordStep();
+        else if (stepId === 'details') body = this.wizardDetailsStep();
+        else if (stepId === 'finish') body = this.wizardFinishStep();
+
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card" style="max-width:660px; margin:1.5rem auto;">
+                <div style="display:flex; gap:.4rem; margin-bottom:1rem;">
+                    ${w.steps.map((s, i) => `<div style="flex:1; height:7px; border-radius:4px; background:${i <= w.step ? '#764ba2' : '#e5e7eb'};"></div>`).join('')}
+                </div>
+                <p style="color:#888; margin:0 0 .2rem;">מסך ${w.step + 1} מתוך ${w.steps.length}</p>
+                <h2 style="margin-top:0;">🚀 ברוך הבא! הגדרה ראשונית — ${titles[stepId]}</h2>
+                ${body}
+                <div id="wizardMessage" style="margin-top:.6rem;"></div>
+                <div style="display:flex; justify-content:space-between; margin-top:1.3rem;">
+                    <button class="btn-secondary" onclick="dashboard.wizardBack()" ${w.step === 0 ? 'style="visibility:hidden;"' : ''}>← הקודם</button>
+                    <button class="btn-primary" onclick="dashboard.wizardNext()">${stepId === 'finish' ? '✅ סיום והתחלה' : 'הבא →'}</button>
+                </div>
+            </div>
+        `;
+    }
+
+    wizardLanguageStep() {
+        const cur = this.wizard.data.language;
+        const ql = this.wizard.data.questionsLanguage;
+        const btn = (v, l) => `<button type="button" onclick="dashboard.wizardSetLang('${v}')" class="btn-secondary" style="${cur === v ? 'background:#764ba2;color:#fff;' : ''}">${l}</button>`;
+        return `
+            <p>בחר את שפת המערכת ואת שפת השאלון.</p>
+            <label style="font-weight:600;">שפת המערכת</label>
+            <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${btn('he', 'עברית')}${btn('en', 'English')}${btn('yi', 'אידיש')}</div>
+            <label style="font-weight:600;">שפת השאלון</label>
+            <select id="wizQLang" style="display:block; margin-top:.4rem; width:220px;">
+                <option value="he" ${ql === 'he' ? 'selected' : ''}>עברית</option>
+                <option value="en" ${ql === 'en' ? 'selected' : ''}>אנגלית</option>
+                <option value="yi" ${ql === 'yi' ? 'selected' : ''}>אידיש</option>
+            </select>
+        `;
+    }
+
+    wizardSetLang(v) {
+        const ql = document.getElementById('wizQLang'); if (ql) this.wizard.data.questionsLanguage = ql.value;
+        this.wizard.data.language = v;
+        if (typeof i18n !== 'undefined') i18n.setLang(v);  // live switch (triggers renderWizard via onChange)
+        this.renderWizard();
+    }
+
+    wizardPasswordStep() {
+        return `
+            <p>זוהי הכניסה הראשונה שלך. החלף את הסיסמא הראשונית (מספר הזיהוי) לסיסמא חזקה.</p>
+            <div class="form-group"><label>סיסמא נוכחית (מספר הזיהוי)</label><input type="password" id="wizOldPw"></div>
+            <div class="form-group"><label>סיסמא חדשה</label><input type="password" id="wizNewPw">
+                <small style="color:#888; display:block; margin-top:.3rem;">לפחות 8 תווים | אות גדולה + קטנה | מספר | סימן מיוחד</small></div>
+            <div class="form-group"><label>אימות סיסמא חדשה</label><input type="password" id="wizConfirmPw"></div>
+        `;
+    }
+
+    wizardDetailsStep() {
+        const p = this.wizard.data.profile || {};
+        const req = this.wizard.required || [];
+        const star = (k) => req.includes(k) ? ' <span style="color:#dc2626;">*</span>' : '';
+        const esc = (s) => (s || '').toString().replace(/"/g, '&quot;');
+        const txt = (k, label) => `<div class="form-group"><label>${label}${star(k)}</label><input type="text" id="wd_${k}" value="${esc(p[k])}"></div>`;
+        const sel = (k, label, opts) => `<div class="form-group"><label>${label}${star(k)}</label><select id="wd_${k}">${opts.map(o => `<option value="${o.v}" ${p[k] === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}</select></div>`;
+        return `
+            <p>מלא את הפרטים האישיים שלך. שדות עם <span style="color:#dc2626;">*</span> הם חובה.</p>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
+                ${txt('firstName', 'שם פרטי')}
+                ${txt('lastName', 'שם משפחה')}
+                ${txt('fatherName', 'שם האב')}
+                ${txt('motherName', 'שם האם')}
+                ${sel('gender', 'מין', [{ v: '', l: '—' }, { v: 'male', l: 'זכר' }, { v: 'female', l: 'נקבה' }])}
+                ${sel('maritalStatus', 'מצב אישי', [{ v: '', l: '—' }, { v: 'רווק/ה', l: 'רווק/ה' }, { v: 'גרוש/ה', l: 'גרוש/ה' }, { v: 'אלמן/ה', l: 'אלמן/ה' }, { v: 'פרוד/ה', l: 'פרוד/ה' }, { v: 'נשוי/ה', l: 'נשוי/ה' }])}
+                ${txt('cellPhone', 'פלאפון')}
+                ${txt('homePhone', 'טלפון בבית')}
+                ${txt('city', 'עיר')}
+                ${txt('occupation', 'עיסוק')}
+            </div>
+        `;
+    }
+
+    wizardFinishStep() {
+        const u = auth.getUser();
+        return `
+            <p style="font-size:1.05rem;">הכל מוכן, ${this.wizard.data.profile.firstName || u.username}! 🎉</p>
+            <p>סיימת את ההגדרה הראשונית. אפשר תמיד לשנות הגדרות נוספות (הרשאות, בני משפחה ועוד) מטאב <strong>הגדרות</strong>.</p>
+            <p style="color:#888; font-size:.9rem;">לחיצה על "סיום והתחלה" תכניס אותך למערכת.</p>
+        `;
+    }
+
+    captureWizardDetails() {
+        const keys = ['firstName', 'lastName', 'fatherName', 'motherName', 'gender', 'maritalStatus', 'cellPhone', 'homePhone', 'city', 'occupation'];
+        const p = this.wizard.data.profile;
+        keys.forEach(k => { const el = document.getElementById('wd_' + k); if (el) p[k] = el.value.trim(); });
+        if (p.cellPhone) p.phone = p.cellPhone;
+    }
+
+    wizardBack() {
+        const stepId = this.wizard.steps[this.wizard.step];
+        if (stepId === 'language') { const ql = document.getElementById('wizQLang'); if (ql) this.wizard.data.questionsLanguage = ql.value; }
+        if (stepId === 'details') this.captureWizardDetails();
+        this.wizard.step = Math.max(0, this.wizard.step - 1);
+        this.renderWizard();
+    }
+
+    async wizardNext() {
+        const w = this.wizard;
+        const stepId = w.steps[w.step];
+
+        if (stepId === 'language') {
+            const ql = document.getElementById('wizQLang'); if (ql) w.data.questionsLanguage = ql.value;
+            try {
+                await fetch('/api/users/me/language', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({ language: w.data.language })
+                });
+            } catch {}
+        } else if (stepId === 'password') {
+            const oldPw = document.getElementById('wizOldPw').value;
+            const newPw = document.getElementById('wizNewPw').value;
+            const confirmPw = document.getElementById('wizConfirmPw').value;
+            if (newPw !== confirmPw) { this.showMessage('הסיסמאות אינן תואמות', 'error', 'wizardMessage'); return; }
+            const errs = [];
+            if (newPw.length < 8) errs.push('8 תווים');
+            if (!/[a-z]/.test(newPw)) errs.push('אות קטנה');
+            if (!/[A-Z]/.test(newPw)) errs.push('אות גדולה');
+            if (!/[0-9]/.test(newPw)) errs.push('מספר');
+            if (!/[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]/.test(newPw)) errs.push('סימן מיוחד');
+            if (errs.length) { this.showMessage('הסיסמא חסרה: ' + errs.join(', '), 'error', 'wizardMessage'); return; }
+            try {
+                const resp = await fetch('/api/auth/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({ oldPassword: oldPw, newPassword: newPw })
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.error || 'שגיאה');
+                const user = auth.getUser(); user.mustChangePassword = false; localStorage.setItem('user', JSON.stringify(user)); auth.user = user;
+                w.passwordDone = true;
+            } catch (err) { this.showMessage(err.message, 'error', 'wizardMessage'); return; }
+        } else if (stepId === 'details') {
+            this.captureWizardDetails();
+            const missing = (w.required || []).filter(k => !w.data.profile[k]);
+            if (missing.length) { this.showMessage('יש למלא את כל שדות החובה המסומנים ב-*', 'error', 'wizardMessage'); return; }
+            try {
+                await fetch(`/api/users/${auth.getUser().userId}/profile`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({ profile: w.data.profile })
+                });
+            } catch {}
+        } else if (stepId === 'finish') {
+            await this.finishWizard();
+            return;
+        }
+
+        w.step++;
+        this.renderWizard();
+    }
+
+    async finishWizard() {
+        const w = this.wizard;
+        try {
+            await fetch('/api/users/me/wizard-complete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ language: w.data.language, questionsLanguage: w.data.questionsLanguage, profile: w.data.profile })
+            });
+        } catch {}
+        // update local user state
+        const user = auth.getUser();
+        user.wizardCompleted = true;
+        user.mustChangePassword = false;
+        user.language = w.data.language;
+        user.profile = Object.assign({}, user.profile || {}, w.data.profile, { questionsLanguage: w.data.questionsLanguage });
+        localStorage.setItem('user', JSON.stringify(user));
+        auth.user = user;
+        // restore normal dashboard chrome + behaviour
+        const hb = document.getElementById('homeBtn'); if (hb) hb.style.display = '';
+        if (typeof i18n !== 'undefined') {
+            i18n.onChange = () => { this.setupUI(); this.buildNavigation(); this.switchView(this.currentView || 'home'); };
+        }
         this.setupUI();
         this.buildNavigation();
         this.showHomeView();
