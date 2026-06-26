@@ -129,6 +129,13 @@ class Dashboard {
             }
         };
 
+        // "Menu" button — returns to the on-screen tile menu (replaces the side list)
+        const homeBtn = document.getElementById('homeBtn');
+        if (homeBtn) {
+            if (typeof i18n !== 'undefined') homeBtn.textContent = '🏠 ' + i18n.t('menu');
+            homeBtn.onclick = () => this.switchView('home');
+        }
+
         // Display user info
         const user = auth.getUser();
         const userDisplay = document.getElementById('userDisplay');
@@ -282,11 +289,11 @@ class Dashboard {
                 return `
                     <div onclick="dashboard.switchView('${i.id}')" tabindex="0"
                          onkeydown="if(event.key==='Enter')dashboard.switchView('${i.id}')"
-                         style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.2rem; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.06); transition:.15s;"
-                         onmouseover="this.style.boxShadow='0 6px 18px rgba(118,75,162,.18)'; this.style.transform='translateY(-2px)';"
-                         onmouseout="this.style.boxShadow='0 1px 3px rgba(0,0,0,.06)'; this.style.transform='none';">
-                        <div style="font-size:2.2rem; line-height:1;">${i.icon || '▫️'}</div>
-                        <div style="font-weight:700; margin-top:.5rem; color:#333;">${title}</div>
+                         style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.8rem 1.2rem; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.06); transition:.15s;"
+                         onmouseover="this.style.boxShadow='0 8px 22px rgba(118,75,162,.2)'; this.style.transform='translateY(-3px)'; this.style.borderColor='#764ba2';"
+                         onmouseout="this.style.boxShadow='0 1px 3px rgba(0,0,0,.06)'; this.style.transform='none'; this.style.borderColor='#e5e7eb';">
+                        <div style="font-size:2.9rem; line-height:1;">${i.icon || '▫️'}</div>
+                        <div style="font-weight:700; font-size:1.05rem; margin-top:.6rem; color:#333;">${title}</div>
                     </div>`;
             }).join('');
 
@@ -295,7 +302,7 @@ class Dashboard {
                 <h2>${this.t('welcome')}, ${user.profile?.firstName || user.username}!</h2>
                 <p style="color:#666; margin:0;"><strong>${this.t('role')}:</strong> ${this.getUserTypeLabel(user.userType)}</p>
             </div>
-            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:1rem; margin-top:1rem;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:1.2rem; margin-top:1rem;">
                 ${cards}
             </div>
         `;

@@ -88,12 +88,36 @@ body {
 
 /* ==================== SIDEBAR ==================== */
 
+/* Sidebar list replaced by on-screen tile navigation (home view).
+   Kept in the DOM (hidden) so anything referencing #navMenu still works. */
 .sidebar {
+    display: none;
     width: 250px;
     background: white;
     border-left: 1px solid #e0e0e0;
     padding: 1.5rem;
     overflow-y: auto;
+}
+
+.navbar-left {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+.btn-home {
+    background: rgba(255, 255, 255, 0.18);
+    color: white;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    padding: 0.45rem 0.9rem;
+    border-radius: 8px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.btn-home:hover {
+    background: rgba(255, 255, 255, 0.32);
 }
 
 .sidebar h3 {
