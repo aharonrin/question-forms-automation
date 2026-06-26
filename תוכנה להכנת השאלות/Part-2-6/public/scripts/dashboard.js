@@ -3975,24 +3975,122 @@ class Dashboard {
     }
 
     showMatchesView() {
-        if (!auth.hasPermission('request_group_match') && !auth.hasPermission('request_private_match')) {
-            document.getElementById('contentContainer').innerHTML = `<p>${this.t('no_permission')}</p>`;
-            return;
-        }
-
-        const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = `
+        const T = (k) => this.t(k);
+        const can = (p) => auth.hasPermission(p);
+        const types = [
+            { type: 'individual', perm: 'request_private_match',  icon: '👤', label: 'בקשת התאמה יחידנית', desc: 'לפי מועמד בודד' },
+            { type: 'group',      perm: 'request_group_match',    icon: '👥', label: 'בקשת התאמה קבוצתית', desc: 'לפי שיוך (עיר/עיסוק…)' },
+            { type: 'community',  perm: 'request_community_match', icon: '🏘️', label: 'בקשת התאמה קהילתית', desc: 'לפי קהילה' },
+            { type: 'general',    perm: 'request_general_match',   icon: '🌍', label: 'בקשת התאמה כללית', desc: 'לכל המנויים' },
+        ].filter(t => can(t.perm));
+        const cc = document.getElementById('contentContainer');
+        if (!types.length && !can('view_match_history')) { cc.innerHTML = `<p>${this.t('no_permission')}</p>`; return; }
+        const cards = types.map(t => `
+            <div onclick="dashboard.startMatchRequest('${t.type}')" style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.1rem; text-align:center; transition:.15s;"
+                 onmouseover="this.style.boxShadow='0 6px 16px rgba(118,75,162,.18)'; this.style.borderColor='#764ba2';"
+                 onmouseout="this.style.boxShadow='none'; this.style.borderColor='#e5e7eb';">
+                <div style="font-size:2rem;">${t.icon}</div>
+                <div style="font-weight:700; margin-top:.3rem;">${t.label}</div>
+                <div style="color:#888; font-size:.82rem;">${t.desc}</div>
+            </div>`).join('');
+        cc.innerHTML = `
             <div class="card">
-                <h2>💑 התאמות</h2>
-                <div style="margin-bottom: 1.5rem;">
-                    <button class="btn-primary" onclick="dashboard.showBestMatches()" style="margin-left: 0.5rem;">🏆 התאמות הטובות ביותר</button>
-                    <button class="btn-primary" onclick="dashboard.showPrivateMatch()">🔍 חיפוש פרטני</button>
-                </div>
-                <div id="matchesContainer" style="margin-top: 1.5rem;">
-                    <p>בחר אפשרות להציג התאמות</p>
-                </div>
+                <h2>${T('nav_matches')}</h2>
+                <p style="color:#666;">בחר סוג בקשת התאמה (כל סוג דורש הרשאה נפרדת):</p>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:1rem;">${cards}</div>
+                ${can('view_match_history') ? `<button class="btn-secondary" style="margin-top:1rem;" onclick="dashboard.showMatchHistory()">📜 היסטוריית בקשות התאמה</button>` : ''}
+                <div id="matchReqArea" style="margin-top:1.5rem;"></div>
             </div>
         `;
+    }
+
+    async startMatchRequest(type) {
+        const area = document.getElementById('matchReqArea');
+        let form = '';
+        if (type === 'individual') {
+            area.innerHTML = '<p>📋 טוען מועמדים…</p>';
+            let opts = '';
+            try {
+                const res = await fetch('/api/candidates', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+                const data = await res.json();
+                const cands = Array.isArray(data) ? data : (data.candidates || []);
+                opts = cands.map(c => {
+                    const p = c.profile || {};
+                    const nm = ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || c.candidateId;
+                    return `<option value="${c.candidateId}">${nm}</option>`;
+                }).join('');
+            } catch {}
+            form = `<label>בחר מועמד</label><select id="mrCandidate" style="width:100%; max-width:320px; display:block; margin:.4rem 0;">${opts}</select>`;
+        } else if (type === 'group') {
+            form = `<div style="display:flex; gap:.5rem; align-items:end; flex-wrap:wrap;">
+                    <div><label>שדה שיוך</label><select id="mrField"><option value="city">עיר</option><option value="occupation">עיסוק</option></select></div>
+                    <div><label>ערך</label><input id="mrValue" placeholder="לדוגמא: בית שמש"></div>
+                </div>`;
+        } else if (type === 'community') {
+            form = `<label>קהילה</label><input id="mrCommunity" placeholder="שם הקהילה" style="display:block; margin:.4rem 0;">`;
+        } else {
+            form = `<p>בקשת התאמה לכל המנויים שהשלימו שאלון.</p>`;
+        }
+        const titles = { individual: 'יחידנית', group: 'קבוצתית', community: 'קהילתית', general: 'כללית' };
+        area.innerHTML = `
+            <div style="background:#f9fafb; border:1px solid #eee; border-radius:8px; padding:1rem;">
+                <h3 style="margin-top:0;">בקשת התאמה ${titles[type]}</h3>
+                ${form}
+                <button class="btn-primary" style="margin-top:.7rem;" onclick="dashboard.runMatchRequest('${type}')">🔎 הרץ התאמה</button>
+                <div id="mrResults" style="margin-top:1rem;"></div>
+            </div>
+        `;
+    }
+
+    async runMatchRequest(type) {
+        const g = (id) => (document.getElementById(id)?.value || '').trim();
+        const params = {};
+        if (type === 'individual') params.candidateId = g('mrCandidate');
+        else if (type === 'group') { params.field = g('mrField'); params.value = g('mrValue'); }
+        else if (type === 'community') params.community = g('mrCommunity');
+        const out = document.getElementById('mrResults');
+        out.innerHTML = '<p>📋 מחשב התאמות…</p>';
+        try {
+            const res = await fetch('/api/match-requests', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ type, params }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            out.innerHTML = this.renderMatchResults(data);
+        } catch (e) { out.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    renderMatchResults(data) {
+        const rows = (data.results || []).map(m => `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:.5rem .7rem; border-bottom:1px solid #f0f0f0; ${m.forbiddenMarriage ? 'background:#fef2f2;' : ''}">
+                <span>${m.candidate1Name} ↔ ${m.candidate2Name} ${m.forbiddenMarriage ? '<span style="color:#dc2626;">⚠️ פסול חיתון</span>' : ''}</span>
+                <strong style="color:#764ba2;">${m.matchPercentage}%</strong>
+            </div>`).join('');
+        return `<p style="color:#555;">נמצאו <strong>${data.resultCount}</strong> התאמות${data.blocked ? ` · ${data.blocked} פסולי-חיתון הוחרגו` : ''}${data.label ? ` (${data.label})` : ''}</p>${rows || '<p style="color:#888;">לא נמצאו התאמות.</p>'}`;
+    }
+
+    async showMatchHistory() {
+        const area = document.getElementById('matchReqArea');
+        area.innerHTML = '<p>📋 טוען היסטוריה…</p>';
+        try {
+            const res = await fetch('/api/match-requests', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            const reqs = data.requests || [];
+            const typeLabel = { individual: 'יחידנית', group: 'קבוצתית', community: 'קהילתית', general: 'כללית' };
+            const rows = reqs.map(r => `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; padding:.5rem .7rem; border-bottom:1px solid #f0f0f0;">
+                    <span>${typeLabel[r.type] || r.type} · ${r.label || ''} · <strong>${r.resultCount}</strong> תוצאות · <small style="color:#888;">${new Date(r.createdAt).toLocaleString('he-IL')}</small></span>
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.archiveMatchRequest('${r.requestId}')">🗄️ ארכב</button>
+                </div>`).join('');
+            area.innerHTML = `<div style="background:#f9fafb; border:1px solid #eee; border-radius:8px; padding:1rem;"><h3 style="margin-top:0;">📜 היסטוריית בקשות התאמה</h3>${rows || '<p style="color:#888;">אין בקשות.</p>'}</div>`;
+        } catch (e) { area.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    async archiveMatchRequest(id) {
+        try {
+            const res = await fetch(`/api/match-requests/${id}/archive`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            this.showMatchHistory();
+        } catch (e) { alert('❌ ' + e.message); }
     }
 
     async showBestMatches() {

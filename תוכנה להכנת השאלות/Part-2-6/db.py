@@ -98,6 +98,11 @@ def save_required_user_fields(v):       _save('required_user_fields', v)
 def load_recommendations():             return _load('recommendations', [])
 def save_recommendations(v):            _save('recommendations', v)
 
+# Match-request log (part 5). Each: {requestId, type(individual|group|community|general),
+# params, requestedBy, requestedByName, resultCount, createdAt, status(active|archived)}
+def load_match_requests():              return _load('match_requests', [])
+def save_match_requests(v):             _save('match_requests', v)
+
 
 # ──────────────────────────────────────────────
 #  Permissions registry  (data-driven, user-editable)

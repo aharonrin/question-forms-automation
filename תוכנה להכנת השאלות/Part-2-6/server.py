@@ -45,6 +45,7 @@ from db import (
     load_uploads_meta, save_uploads_meta,
     load_required_user_fields, save_required_user_fields,
     load_recommendations, save_recommendations,
+    load_match_requests, save_match_requests,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -2627,6 +2628,169 @@ def find_matches_for_candidate(candidate_id):
     except Exception as e:
         print(f'Find candidate matches error: {e}')
         return jsonify({'error': 'שגיאה בחיפוש התאמות'}), 500
+
+# ==================== MATCH REQUESTS (part 5) ====================
+
+MATCH_PERM_BY_TYPE = {
+    'individual': 'request_private_match',
+    'group':      'request_group_match',
+    'community':  'request_community_match',
+    'general':    'request_general_match',
+}
+
+def _user_name_map():
+    """userId -> display name (from the linked user's profile)."""
+    m = {}
+    for u in load_users():
+        p = u.get('profile') or {}
+        nm = ' '.join(str(p.get(k, '')) for k in ('titleBefore', 'firstName', 'lastName', 'titleAfter')).strip()
+        nm = ' '.join(nm.split())
+        m[u['userId']] = nm or u.get('username', '')
+    return m
+
+def _cand_name(c, names=None):
+    if names:
+        nm = names.get(c.get('userId'))
+        if nm:
+            return nm
+    p = c.get('profile') or {}
+    name = (str(p.get('firstName', '')) + ' ' + str(p.get('lastName', ''))).strip()
+    return name or c.get('candidateId', '')
+
+def _pair_result(a, b, score, forbidden, names=None):
+    return {
+        'candidate1Id': a['candidateId'], 'candidate1Name': _cand_name(a, names),
+        'candidate2Id': b['candidateId'], 'candidate2Name': _cand_name(b, names),
+        'matchPercentage': score, 'forbiddenMarriage': forbidden,
+    }
+
+@app.route('/api/match-requests', methods=['POST'])
+def create_match_request():
+    """Run a match request of a given type (each type needs its own permission) and log it."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        mtype = data.get('type')
+        if mtype not in MATCH_PERM_BY_TYPE:
+            return jsonify({'error': 'סוג בקשה לא חוקי'}), 400
+        if not has_permission(payload, MATCH_PERM_BY_TYPE[mtype]):
+            return jsonify({'error': 'אין לך הרשאה לסוג בקשת התאמה זה'}), 403
+
+        params = data.get('params') or {}
+        include_forbidden = request.args.get('includeForbidden') == 'true' and payload.get('userType') == 'main_admin'
+        candidates = load_candidates()
+        names = _user_name_map()
+        results, blocked, label = [], 0, ''
+
+        if mtype == 'individual':
+            cid = params.get('candidateId')
+            target = next((c for c in candidates if c['candidateId'] == cid), None)
+            if not target:
+                return jsonify({'error': 'מועמד לא נמצא'}), 404
+            if not (target.get('questionnaire') or {}).get('answers'):
+                return jsonify({'error': 'המועמד לא השלים שאלון'}), 400
+            label = _cand_name(target, names)
+            for c in candidates:
+                if c['candidateId'] == cid or not (c.get('questionnaire') or {}).get('answers'):
+                    continue
+                forbidden = are_forbidden_match(target, c)
+                if forbidden and not include_forbidden:
+                    blocked += 1
+                    continue
+                score = calculate_match_score(target, c)
+                if score > 0:
+                    results.append(_pair_result(target, c, score, forbidden, names))
+        else:
+            if mtype == 'group':
+                field = params.get('field') or 'city'
+                value = (params.get('value') or '').strip().lower()
+                if not value:
+                    return jsonify({'error': 'יש להזין ערך לסינון הקבוצה'}), 400
+                subset = [c for c in candidates if value in str((c.get('profile') or {}).get(field, '')).lower()]
+                label = f'{field} = {params.get("value")}'
+            elif mtype == 'community':
+                comm = (params.get('community') or '').strip().lower()
+                if not comm:
+                    return jsonify({'error': 'יש להזין קהילה'}), 400
+                subset = [c for c in candidates if comm in str((c.get('profile') or {}).get('community', '')).lower()]
+                label = params.get('community')
+            else:  # general — all subscribers
+                subset = candidates
+                label = 'כל המנויים'
+            completed = [c for c in subset if (c.get('questionnaire') or {}).get('answers')]
+            for i in range(len(completed)):
+                for j in range(i + 1, len(completed)):
+                    forbidden = are_forbidden_match(completed[i], completed[j])
+                    if forbidden and not include_forbidden:
+                        blocked += 1
+                        continue
+                    score = calculate_match_score(completed[i], completed[j])
+                    if score > 0:
+                        results.append(_pair_result(completed[i], completed[j], score, forbidden, names))
+
+        results.sort(key=lambda x: x['matchPercentage'], reverse=True)
+        results = results[:50]
+
+        log = load_match_requests()
+        entry = {
+            'requestId': 'mr_' + uuid4().hex[:10],
+            'type': mtype, 'params': params, 'label': label,
+            'requestedBy': payload['userId'], 'requestedByName': payload.get('username', ''),
+            'resultCount': len(results), 'blocked': blocked,
+            'createdAt': datetime.now().isoformat(), 'status': 'active',
+        }
+        log.append(entry)
+        save_match_requests(log)
+
+        return jsonify({'success': True, 'type': mtype, 'label': label, 'results': results,
+                        'resultCount': len(results), 'blocked': blocked, 'requestId': entry['requestId']})
+    except Exception as e:
+        print(f'Create match request error: {e}')
+        return jsonify({'error': 'שגיאה בבקשת התאמה'}), 500
+
+@app.route('/api/match-requests', methods=['GET'])
+def list_match_requests():
+    """History of match requests (own, or all with view_match_history)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        see_all = has_permission(payload, 'view_match_history')
+        show_archived = request.args.get('archived') == 'true'
+        out = []
+        for r in load_match_requests():
+            if not see_all and r.get('requestedBy') != payload['userId']:
+                continue
+            if (r.get('status') == 'archived') != show_archived:
+                continue
+            out.append(r)
+        out.sort(key=lambda r: r.get('createdAt', ''), reverse=True)
+        return jsonify({'requests': out})
+    except Exception as e:
+        print(f'List match requests error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת היסטוריית התאמות'}), 500
+
+@app.route('/api/match-requests/<req_id>/archive', methods=['PUT'])
+def archive_match_request(req_id):
+    """Toggle a request between active and archived."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        log = load_match_requests()
+        entry = next((r for r in log if r['requestId'] == req_id), None)
+        if not entry:
+            return jsonify({'error': 'בקשה לא נמצאה'}), 404
+        if not (has_permission(payload, 'manage_match_archive') or entry.get('requestedBy') == payload['userId']):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        entry['status'] = 'active' if entry.get('status') == 'archived' else 'archived'
+        save_match_requests(log)
+        return jsonify({'success': True, 'status': entry['status']})
+    except Exception as e:
+        print(f'Archive match request error: {e}')
+        return jsonify({'error': 'שגיאה בארכוב בקשה'}), 500
 
 # ==================== ARCHIVE & STATUS ====================
 
