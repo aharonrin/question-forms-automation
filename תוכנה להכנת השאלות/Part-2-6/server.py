@@ -1500,6 +1500,7 @@ def submit_questionnaire():
         user_id = payload['userId']
         answers = data.get('answers', {})
         importance = data.get('importance', {})
+        mirror_answers = data.get('mirrorAnswers', {})
         date_details = data.get('dateDetails', {})
         completed_at = data.get('completedAt', datetime.now().isoformat())
 
@@ -1515,6 +1516,7 @@ def submit_questionnaire():
                 'questionnaire': {
                     'answers': answers,
                     'importance': importance,
+                    'mirrorAnswers': mirror_answers,
                     'dateDetails': date_details,
                     'completedAt': completed_at
                 },
@@ -1527,6 +1529,7 @@ def submit_questionnaire():
             candidate['questionnaire'] = {
                 'answers': answers,
                 'importance': importance,
+                'mirrorAnswers': mirror_answers,
                 'dateDetails': date_details,
                 'completedAt': completed_at
             }
@@ -1558,6 +1561,7 @@ def save_questionnaire_progress():
         progress = {
             'answers': data.get('answers', {}),
             'importance': data.get('importance', {}),
+            'mirrorAnswers': data.get('mirrorAnswers', {}),
             'dateDetails': data.get('dateDetails', {}),
             'currentQuestionId': data.get('currentQuestionId'),
             'history': data.get('history', []),

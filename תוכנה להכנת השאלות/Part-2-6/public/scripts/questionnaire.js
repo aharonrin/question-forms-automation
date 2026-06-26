@@ -10,6 +10,7 @@ class Questionnaire {
         this.currentId = null;
         this.answers = {};
         this.importance = {};
+        this.mirrorAnswers = {};   // qid -> [accepted answers from the opposite gender]
         this.init();
     }
 
@@ -35,6 +36,7 @@ class Questionnaire {
                 this.answers = Object.assign({}, this.answers, q.answers || {});
                 this.importance = Object.assign({}, this.importance, q.importance || {});
                 if (q.dateDetails) this.dateDetails = q.dateDetails;
+                if (q.mirrorAnswers) this.mirrorAnswers = Object.assign({}, this.mirrorAnswers, q.mirrorAnswers);
                 if (Array.isArray(q.history)) this.history = q.history;
                 if (q.currentQuestionId && this.questionMap[q.currentQuestionId]) this.currentId = q.currentQuestionId;
             }
@@ -57,7 +59,7 @@ class Questionnaire {
             await fetch('/api/candidates/me/questionnaire-progress', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
-                body: JSON.stringify({ answers: this.answers, importance: this.importance, dateDetails: this.dateDetails || {}, currentQuestionId: this.currentId, history: this.history })
+                body: JSON.stringify({ answers: this.answers, importance: this.importance, mirrorAnswers: this.mirrorAnswers, dateDetails: this.dateDetails || {}, currentQuestionId: this.currentId, history: this.history })
             });
         } catch (e) { /* offline -> localStorage still holds it */ }
     }
@@ -189,6 +191,7 @@ class Questionnaire {
                 const data = JSON.parse(saved);
                 this.answers = data.answers || {};
                 this.importance = data.importance || {};
+                this.mirrorAnswers = data.mirrorAnswers || {};
                 console.log('✅ Loaded saved answers');
             }
         } catch (error) {
@@ -204,6 +207,9 @@ class Questionnaire {
         document.getElementById('btnViewDashboard').addEventListener('click', () => {
             window.location.href = '/dashboard.html';
         });
+
+        const exportBtn = document.getElementById('btnExportPdf');
+        if (exportBtn) exportBtn.addEventListener('click', () => this.exportQuestionnairePdf(true));
     }
 
     showCurrentQuestion() {
@@ -288,6 +294,77 @@ class Questionnaire {
 
         // Render importance scale for every question (0-10)
         this.renderImportanceScale(answerArea, question);
+
+        // Mirror question — what answers are acceptable from the opposite gender (matching)
+        const node = (this.flow.nodes || {})[question.id] || {};
+        if (node.mirror && (question.options || []).length) {
+            this.renderMirrorSection(answerArea, question);
+        }
+    }
+
+    renderMirrorSection(container, question) {
+        const self = this;
+        const saved = this.mirrorAnswers[question.id] || [];
+        const options = [...(question.options || []), 'לא משנה לי'];
+        let html = '<div style="margin-top:1.5rem; padding:1rem; background:#f0f4ff; border-radius:8px;">';
+        html += '<label style="display:block; margin-bottom:0.5rem; font-weight:bold;">🔁 איך היית רוצה שהמין השני יענה? <span style="font-weight:normal; color:#888;">(אפשר לבחור כמה תשובות)</span></label>';
+        html += '<div class="answer-group">';
+        options.forEach(opt => {
+            const isSel = saved.includes(opt);
+            html += `<label class="answer-label ${isSel ? 'selected' : ''}" style="padding:0.6rem;"><input type="checkbox" class="mirror_${question.id}" value="${opt}" ${isSel ? 'checked' : ''}><div class="answer-text">${opt}</div></label>`;
+        });
+        html += '</div></div>';
+        container.insertAdjacentHTML('beforeend', html);
+        container.querySelectorAll(`.mirror_${question.id}`).forEach(cb => {
+            cb.addEventListener('change', () => {
+                self.mirrorAnswers[question.id] = [...container.querySelectorAll(`.mirror_${question.id}:checked`)].map(c => c.value);
+                self.persistAnswers();
+                cb.closest('.answer-label').classList.toggle('selected', cb.checked);
+            });
+        });
+    }
+
+    exportQuestionnairePdf(showAll = true) {
+        const user = auth.getUser();
+        const p = user.profile || {};
+        const fullName = [p.titleBefore, p.firstName, p.lastName, p.titleAfter].filter(Boolean).join(' ') || user.username;
+        const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+        const detailRows = [
+            ['שם מלא', fullName], ['שם משתמש', user.username], ['שם האב', p.fatherName], ['שם האם', p.motherName],
+            ['מצב אישי', p.maritalStatus], ['עיר', p.city], ['פלאפון', p.cellPhone], ['עיסוק', p.occupation]
+        ].filter(([, v]) => v).map(([k, v]) => `<tr><td class="k">${k}</td><td>${esc(v)}</td></tr>`).join('');
+
+        const dd = this.dateDetails || {};
+        const answerText = (q) => {
+            const a = this.answers[q.id];
+            if (a === 'SKIPPED') return '(דולג)';
+            if (dd[q.id] && dd[q.id].display) return `${dd[q.id].display.g} (עברי: ${dd[q.id].display.h})`;
+            return (a != null && a !== '') ? esc(a) : '—';
+        };
+        const qBlocks = this.questions.map((q, i) => {
+            const imp = this.importance[q.id];
+            const node = (this.flow.nodes || {})[q.id] || {};
+            const mirror = this.mirrorAnswers[q.id];
+            const allOpts = (showAll && (q.options || []).length) ? `<div class="opts">אפשרויות: ${q.options.map(esc).join(' · ')}</div>` : '';
+            const mirrorBlock = (node.mirror && mirror && mirror.length) ? `<div class="mirror">🔁 מקובל מהמין השני: ${mirror.map(esc).join(' · ')}</div>` : '';
+            return `<div class="q"><div class="qt">${i + 1}. ${esc(q.questionText)}</div>
+                <div class="ans">תשובה: <strong>${answerText(q)}</strong></div>
+                ${(imp != null && imp !== '') ? `<div class="imp">חשיבות: ${esc(imp)}/10</div>` : ''}${allOpts}${mirrorBlock}</div>`;
+        }).join('');
+
+        const html = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><title>שאלון — ${esc(fullName)}</title>
+            <style>body{font-family:Arial,'Segoe UI',sans-serif;direction:rtl;color:#222;padding:24px;max-width:760px;margin:0 auto;}
+            h1{color:#764ba2;}h2{color:#667eea;border-bottom:1px solid #ddd;padding-bottom:4px;margin-top:24px;}
+            table{border-collapse:collapse;width:100%;margin-bottom:12px;}td{padding:5px 8px;border-bottom:1px solid #eee;}td.k{font-weight:bold;width:160px;color:#555;}
+            .q{padding:10px 0;border-bottom:1px solid #eee;}.qt{font-weight:bold;margin-bottom:3px;}.ans{margin:2px 0;}.imp,.opts{color:#777;font-size:.9em;}.mirror{color:#764ba2;font-size:.9em;margin-top:2px;}
+            @media print{.noprint{display:none;}}</style></head><body>
+            <h1>💍 שאלון — ${esc(fullName)}</h1><p style="color:#888;">הופק בתאריך ${new Date().toLocaleString('he-IL')}</p>
+            <h2>פרטי המשתמש</h2><table>${detailRows}</table><h2>תשובות</h2>${qBlocks}
+            <div class="noprint" style="margin-top:20px;text-align:center;"><button onclick="window.print()" style="padding:10px 20px;font-size:1rem;background:#764ba2;color:#fff;border:none;border-radius:6px;cursor:pointer;">🖨️ הדפס / שמור כ-PDF</button></div>
+            <script>window.onload=function(){setTimeout(function(){window.print();},400);};<\/script></body></html>`;
+        const w = window.open('', '_blank');
+        if (!w) { alert('חלון ההדפסה נחסם — אפשר חלונות קופצים ונסה שוב.'); return; }
+        w.document.write(html); w.document.close();
     }
 
     renderTextInput(container, question, isLong) {
@@ -591,6 +668,7 @@ class Questionnaire {
             const data = {
                 answers: this.answers,
                 importance: this.importance,
+                mirrorAnswers: this.mirrorAnswers,
                 savedAt: new Date().toISOString(),
                 candidateId: auth.getUser().userId
             };
@@ -670,6 +748,7 @@ class Questionnaire {
                 body: JSON.stringify({
                     answers: this.answers,
                     importance: this.importance,
+                    mirrorAnswers: this.mirrorAnswers,
                     dateDetails: this.dateDetails || {},
                     completedAt: new Date().toISOString()
                 })

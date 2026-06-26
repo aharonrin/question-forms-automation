@@ -1502,6 +1502,8 @@ class Dashboard {
                         <input type="number" min="1" value="${n.priorityLevel || 1}" onchange="dashboard.setFlowField('${q.questionId}','priorityLevel',this.value)" style="width:80px;">
                         <label style="font-size:.85rem;">דירוג חשיבות חובה</label>
                         <input type="checkbox" ${n.requireImportance ? 'checked' : ''} onchange="dashboard.setFlowField('${q.questionId}','requireImportance',this.checked)" style="width:18px; height:18px;">
+                        <label style="font-size:.85rem;">שאלת מראה (מה מקובל מהמין השני)</label>
+                        <input type="checkbox" ${n.mirror ? 'checked' : ''} onchange="dashboard.setFlowField('${q.questionId}','mirror',this.checked)" style="width:18px; height:18px;">
                         <label style="font-size:.85rem;">שאלה הבאה (ברירת מחדל)</label>
                         <select onchange="dashboard.setFlowField('${q.questionId}','defaultNext',this.value)">${nextOpts(n.defaultNext)}</select>
                     </div>
@@ -1522,7 +1524,7 @@ class Dashboard {
     setFlowField(qid, field, value) {
         const n = this._flow.nodes[qid]; if (!n) return;
         if (field === 'priorityLevel') n.priorityLevel = parseInt(value) || 1;
-        else if (field === 'requireImportance') n.requireImportance = value;
+        else if (field === 'requireImportance' || field === 'mirror') n[field] = value;
         else n[field] = value || null;
     }
     setBranch(qid, optIndex, next) {
