@@ -115,6 +115,25 @@ def save_assignments(v):                _save('assignments', v)
 def load_admin_messages():              return _load('admin_messages', [])
 def save_admin_messages(v):             _save('admin_messages', v)
 
+# Profile-view access sharing (candidate "profile settings", part 6).
+# Each: {id, ownerUserId, viewerUserId, status(granted|pending), createdBy, createdAt, decidedAt}
+#  - grant:   owner lets a specific viewer see their profile (status=granted)
+#  - request: viewer asks to see owner's profile (status=pending) -> owner/main_admin approves
+def load_profile_access():              return _load('profile_access', [])
+def save_profile_access(v):             _save('profile_access', v)
+
+# Offers (candidate offers tab). An offer pairs two candidates and is created by a
+# matchmaker. Each: {offerId, candidateAId, candidateBId, status, statusHistory:[
+#   {status,by,byName,byRole,at,note}], pendingChange|None, createdBy, createdByName,
+#   createdAt, updatedAt, notes}. Statuses: active / in_process / interested_check /
+#   not_suitable / rejected / archived.
+def load_offers():                      return _load('offers', [])
+def save_offers(v):                     _save('offers', v)
+
+# Global offer settings — default approver level for offer status changes.
+def load_offer_settings():              return _load('offer_settings', {'defaultApproverLevel': 'matchmaker'})
+def save_offer_settings(v):             _save('offer_settings', v)
+
 # Categories a matchmaker rates each assigned candidate on (user 1 manages these).
 def load_rating_categories():           return _load('rating_categories', ['התנהגות', 'יחס', 'אדיבות', 'הבנה'])
 def save_rating_categories(v):          _save('rating_categories', v)
@@ -134,6 +153,74 @@ def save_security_settings(v):          _save('security_settings', v)
 # settings:{enabledParts[], matchingRule(community_first|community_only|global)}, createdBy, createdAt}
 def load_communities():                 return _load('communities', [])
 def save_communities(v):                _save('communities', v)
+
+# UI text overrides (admin "wording edit mode"). Per-language map that the
+# frontend i18n layer consults before its built-in dictionary, so the main
+# admin can correct any label/message live without code changes.
+# Shape: {"he": {key: text, ...}, "en": {...}, "yi": {...}}
+def load_ui_overrides():                return _load('ui_overrides', {})
+def save_ui_overrides(v):               _save('ui_overrides', v)
+
+# Dynamic profile-field schema (admin "field editor", part 2). An ordered list of
+# field definitions that drives the first-login wizard and the profile tab. Core
+# fields are protected=True (referenced by code/matching — cannot be deleted or
+# retyped, but can be relabeled/reordered/regrouped). Custom fields the admin
+# adds have protected=False. Labels use labelKey (i18n) for seeded fields, or a
+# literal `label` for custom ones. Groups: personal | contact | address | custom.
+DEFAULT_PROFILE_FIELDS = [
+    # --- personal ---
+    {'key': 'titleBefore', 'labelKey': 'pf_titleBefore', 'type': 'select', 'group': 'personal', 'required': False, 'protected': True,
+     'options': ['הבה"ח', "הב'", 'הרב', 'הרה"ג', 'הרה"צ', 'האדמו"ר', 'הר"ר', 'מר', "גב'"]},
+    {'key': 'titleAfter', 'labelKey': 'pf_titleAfter', 'type': 'select', 'group': 'personal', 'required': False, 'protected': True,
+     'options': ['ני"ו', 'הי"ו', 'שליט"א', 'ז"ל', 'זצ"ל']},
+    {'key': 'firstName', 'labelKey': 'pf_firstName', 'type': 'text', 'group': 'personal', 'required': False, 'protected': True},
+    {'key': 'lastName', 'labelKey': 'pf_lastName', 'type': 'text', 'group': 'personal', 'required': False, 'protected': True},
+    {'key': 'fatherName', 'labelKey': 'pf_fatherName', 'type': 'text', 'group': 'personal', 'required': False, 'protected': True},
+    {'key': 'motherName', 'labelKey': 'pf_motherName', 'type': 'text', 'group': 'personal', 'required': False, 'protected': True},
+    {'key': 'motherMaidenName', 'labelKey': 'pf_motherMaidenName', 'type': 'text', 'group': 'personal', 'required': False, 'protected': True},
+    {'key': 'occupation', 'labelKey': 'pf_occupation', 'type': 'text', 'group': 'personal', 'required': False, 'protected': True},
+    {'key': 'gender', 'labelKey': 'pf_gender', 'type': 'select', 'group': 'personal', 'required': False, 'protected': True,
+     'options': [{'value': 'male', 'labelKey': 'pf_male'}, {'value': 'female', 'labelKey': 'pf_female'}]},
+    {'key': 'maritalStatus', 'labelKey': 'pf_maritalStatus', 'type': 'select', 'group': 'personal', 'required': False, 'protected': True,
+     'options': [{'value': 'רווק/ה', 'labelKey': 'ms_single'}, {'value': 'גרוש/ה', 'labelKey': 'ms_divorced'},
+                 {'value': 'אלמן/ה', 'labelKey': 'ms_widowed'}, {'value': 'פרוד/ה', 'labelKey': 'ms_separated'},
+                 {'value': 'נשוי/ה', 'labelKey': 'ms_married'}]},
+    # --- contact ---
+    {'key': 'homePhone', 'labelKey': 'phone', 'type': 'tel', 'group': 'contact', 'required': False, 'protected': True},
+    {'key': 'cellPhone', 'labelKey': 'pf_cellPhone', 'type': 'tel', 'group': 'contact', 'required': False, 'protected': True},
+    {'key': 'fatherCell', 'labelKey': 'pf_fatherCell', 'type': 'tel', 'group': 'contact', 'required': False, 'protected': True},
+    {'key': 'motherCell', 'labelKey': 'pf_motherCell', 'type': 'tel', 'group': 'contact', 'required': False, 'protected': True},
+    {'key': 'offersContact', 'labelKey': 'pf_offersContact', 'type': 'text', 'group': 'contact', 'required': False, 'protected': True},
+    {'key': 'financialContact', 'labelKey': 'pf_financialContact', 'type': 'text', 'group': 'contact', 'required': False, 'protected': True},
+    # --- address ---
+    {'key': 'city', 'labelKey': 'pf_city', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'address', 'labelKey': 'cu_address_street', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'buildingNumber', 'labelKey': 'pf_buildingNumber', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'entrance', 'labelKey': 'pf_entrance', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'floor', 'labelKey': 'pf_floor', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'apartment', 'labelKey': 'pf_apartment', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'zipCode', 'labelKey': 'zip_code', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+    {'key': 'country', 'labelKey': 'country', 'type': 'text', 'group': 'address', 'required': False, 'protected': True},
+]
+
+def sync_profile_field_defaults():
+    """Add any newly-introduced protected default fields (e.g. zipCode) to an
+    already-customised profile_fields list, once. If the user never customised the
+    fields, the live DEFAULT (which already includes them) is used as-is."""
+    existing = _load('profile_fields', None)
+    if existing is None:
+        return
+    keys = {f.get('key') for f in existing}
+    added = False
+    for f in DEFAULT_PROFILE_FIELDS:
+        if f['key'] not in keys:
+            existing.append(dict(f))
+            added = True
+    if added:
+        _save('profile_fields', existing)
+
+def load_profile_fields():              return _load('profile_fields', DEFAULT_PROFILE_FIELDS)
+def save_profile_fields(v):             _save('profile_fields', v)
 
 
 # ──────────────────────────────────────────────

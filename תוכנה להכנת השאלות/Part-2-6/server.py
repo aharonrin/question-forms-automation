@@ -51,11 +51,16 @@ from db import (
     load_match_requests, save_match_requests,
     load_assignments, save_assignments,
     load_admin_messages, save_admin_messages,
+    load_profile_access, save_profile_access,
+    load_offers, save_offers,
+    load_offer_settings, save_offer_settings,
     load_rating_categories, save_rating_categories,
     load_questionnaire_flow, save_questionnaire_flow,
     load_audit_log, save_audit_log,
     load_security_settings, save_security_settings,
     load_communities, save_communities,
+    load_ui_overrides, save_ui_overrides,
+    load_profile_fields, save_profile_fields, DEFAULT_PROFILE_FIELDS, sync_profile_field_defaults,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
     load_visibility_groups, save_visibility_groups, ensure_visibility_groups_seed,
     migrate_json_to_db
@@ -66,6 +71,7 @@ migrate_json_to_db()
 ensure_permissions_seed()        # seed the permission catalog on first run (then user-editable)
 sync_permission_defaults()       # introduce newly-added default permissions exactly once
 ensure_visibility_groups_seed()  # seed default visibility groups on first run (then user-editable)
+sync_profile_field_defaults()    # add newly-introduced default profile fields (e.g. zipCode) once
 
 # ==================== DATA MANAGEMENT ====================
 
@@ -105,6 +111,11 @@ def initialize_default_users():
         save_users(users)
         print('✅ משתמש ראשי נוצר: AHARON / 12345678')
 
+# Create the default admin on first run. Must run at import time (not only under
+# __main__) so it also executes under gunicorn on Railway, where the __main__
+# block never runs. Guarded by `if not users`, so it's a no-op once users exist.
+initialize_default_users()
+
 def get_default_permissions_by_user_type(user_type):
     """Get default permissions for user type"""
     permissions = {
@@ -127,11 +138,17 @@ def get_default_permissions_by_user_type(user_type):
         'matchmaker': [
             'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
             'request_private_match', 'request_group_match', 'view_candidate_answers', 'send_offers',
-            'view_public_profile'
+            'view_public_profile',
+            # a matchmaker has a desk and may request to be assigned / request transfers
+            'access_matchmaker_desk', 'request_candidate_assignment', 'request_unassign_candidate',
+            'manage_assigned_candidates', 'rate_assigned_candidates'
         ],
         'candidate': [
             'edit_user_info', 'view_candidate_answers', 'access_candidate_desk',
-            'fill_questionnaire', 'contact_management'
+            'fill_questionnaire', 'contact_management',
+            # part 5/6 — a candidate manages recommendations and their own relatives
+            'search_recommendations', 'add_recommendation', 'approve_recommendation',
+            'delete_recommendation'
         ],
         'recommender': [
             'add_recommendation', 'search_recommendations', 'access_candidate_desk', 'contact_management'
@@ -167,7 +184,9 @@ def get_default_permissions_by_user_type(user_type):
             'request_private_match', 'request_group_match', 'request_community_match',
             'view_candidate_answers', 'send_offers', 'view_public_profile', 'view_private_profile',
             'access_matchmaker_desk', 'manage_assigned_candidates', 'rate_assigned_candidates',
-            'view_other_matchmaker_ratings', 'suggest_to_admin', 'contact_management', 'access_settings'
+            'view_other_matchmaker_ratings', 'suggest_to_admin', 'contact_management', 'access_settings',
+            # a senior matchmaker approves candidate assignments / transfers
+            'request_candidate_assignment', 'approve_candidate_assignment', 'approve_unassign_candidate'
         ],
         'rabbinical_matchmaker': [
             'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
@@ -253,6 +272,43 @@ def serve_static(path):
 
 # ==================== AUTHENTICATION ====================
 
+# Companion ("sub") accounts ride on a candidate's slot with a fixed, reduced role:
+# manage that candidate's offers, view their recommendations, and fill the financial
+# questionnaire — never the matchmaking questionnaire or profile details.
+COMPANION_PERMISSIONS = ['view_offers', 'respond_to_offers', 'search_recommendations',
+                         'fill_financial_questionnaire']
+
+def _companion_login_response(username, password):
+    """If username belongs to a candidate companion, validate and return
+    (kind, response): kind in {'ok','bad','inactive'}; or None if not a companion."""
+    candidates = load_candidates()
+    uname = username.lower()
+    for cand in candidates:
+        for comp in (cand.get('companions') or []):
+            if (comp.get('username') or '').lower() == uname:
+                if comp.get('status') == 'inactive':
+                    return ('inactive', None)
+                if (comp.get('approvalStatus') or 'pending') != 'approved':
+                    return ('pending', None)   # the candidate must approve first
+                if not check_password_hash(comp.get('passwordHash', ''), password):
+                    return ('bad', None)
+                comp['lastLogin'] = datetime.now().isoformat()
+                save_candidates(candidates)
+                tok = jwt.encode({
+                    'userId': comp['companionId'], 'username': comp['username'],
+                    'userType': 'companion', 'candidateId': cand['candidateId'], 'isCompanion': True,
+                    'permissions': list(COMPANION_PERMISSIONS),
+                    'exp': datetime.utcnow() + timedelta(hours=24),
+                }, JWT_SECRET, algorithm=JWT_ALGORITHM)
+                return ('ok', {'success': True, 'token': tok, 'user': {
+                    'userId': comp['companionId'], 'username': comp['username'], 'userType': 'companion',
+                    'candidateId': cand['candidateId'],
+                    'profile': {'firstName': comp.get('firstName', ''), 'relation': comp.get('relation', '')},
+                    'permissions': list(COMPANION_PERMISSIONS), 'language': comp.get('language', 'he'),
+                    'mustChangePassword': comp.get('mustChangePassword', False), 'wizardCompleted': True,
+                }})
+    return None
+
 @app.route('/api/auth/login', methods=['POST'])
 def login():
     """User login endpoint"""
@@ -268,8 +324,20 @@ def login():
         user = next((u for u in users if u['username'] == username), None)
 
         if not user:
-            print(f'❌ User not found: {username}')
-            return jsonify({'error': 'שם משתמש או סיסמא שגויים'}), 401
+            # Not a top-level user — maybe a candidate companion (sub-account).
+            comp_res = _companion_login_response(username, password)
+            if comp_res is None:
+                print(f'❌ User not found: {username}')
+                return jsonify({'error': 'שם משתמש או סיסמא שגויים'}), 401
+            kind, resp = comp_res
+            if kind == 'inactive':
+                return jsonify({'error': 'החשבון מושבת. פנה למנהל המערכת.'}), 403
+            if kind == 'pending':
+                return jsonify({'error': 'המלווה ממתין לאישור המועמד.'}), 403
+            if kind != 'ok':
+                return jsonify({'error': 'שם משתמש או סיסמא שגויים'}), 401
+            print(f'✅ Companion login successful for {username}')
+            return jsonify(resp)
 
         # Debug: check password
         try:
@@ -282,6 +350,11 @@ def login():
         if not password_valid:
             print(f'❌ Invalid password for {username}')
             return jsonify({'error': 'שם משתמש או סיסמא שגויים'}), 401
+
+        # Deactivated accounts cannot log in
+        if user.get('status') == 'inactive':
+            print(f'⛔ Inactive account login blocked: {username}')
+            return jsonify({'error': 'החשבון מושבת. פנה למנהל המערכת.'}), 403
 
         # Update last login
         user['lastLogin'] = datetime.now().isoformat()
@@ -305,6 +378,7 @@ def login():
                 'userId': user['userId'],
                 'username': user['username'],
                 'userType': user['userType'],
+                'email': user.get('email', ''),
                 'profile': user['profile'],
                 'permissions': user['permissions'],
                 'language': user.get('language', 'he'),
@@ -372,6 +446,20 @@ def change_password():
         if not re_mod.search(r'[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]', new_password):
             return jsonify({'error': 'סיסמא חייבת לכלול סימן מיוחד (לדוגמא: @, #, !, $)'}), 400
 
+        # Companion (sub-account) password lives on the candidate, not in users.
+        if payload.get('isCompanion'):
+            candidates = load_candidates()
+            for cand in candidates:
+                comp = next((c for c in (cand.get('companions') or []) if c.get('companionId') == payload['userId']), None)
+                if comp:
+                    if not check_password_hash(comp.get('passwordHash', ''), old_password):
+                        return jsonify({'error': 'סיסמא ישנה שגויה'}), 401
+                    comp['passwordHash'] = generate_password_hash(new_password)
+                    comp['mustChangePassword'] = False
+                    save_candidates(candidates)
+                    return jsonify({'success': True, 'message': 'הסיסמא שונתה בהצלחה'})
+            return jsonify({'error': 'משתמש לא נמצא'}), 404
+
         users = load_users()
         user = next((u for u in users if u['userId'] == payload['userId']), None)
 
@@ -415,6 +503,7 @@ def create_user():
         email = data.get('email', '')
         user_type = data.get('userType', '')
         profile = data.get('profile', {})
+        custom_permissions = data.get('permissions')   # optional override; else role defaults
 
         if not username or not id_number or not email or not user_type:
             return jsonify({'error': 'שדות נדרושים חסרים'}), 400
@@ -439,7 +528,8 @@ def create_user():
             'passwordHash': generate_password_hash(password),
             'email': email,
             'userType': user_type,
-            'permissions': get_default_permissions_by_user_type(user_type),
+            'permissions': custom_permissions if isinstance(custom_permissions, list) and custom_permissions
+                           else get_default_permissions_by_user_type(user_type),
             'profile': profile or {'firstName': '', 'lastName': '', 'phone': ''},
             'status': 'active',
             'mustChangePassword': True,
@@ -580,6 +670,93 @@ def update_user_profile(user_id):
         print(f'Update profile error: {e}')
         return jsonify({'error': 'שגיאה בעדכון פרופיל'}), 500
 
+@app.route('/api/users/<user_id>/status', methods=['PUT'])
+def set_user_status(user_id):
+    """Activate / deactivate a user account (reversible). A deactivated user
+    cannot log in but all their data is kept."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'create_user'):
+            return jsonify({'error': 'אין הרשאה לנהל משתמשים'}), 403
+
+        data = request.get_json() or {}
+        new_status = data.get('status')
+        if new_status not in ('active', 'inactive'):
+            return jsonify({'error': 'סטטוס לא תקין'}), 400
+
+        users = load_users()
+        user = next((u for u in users if u['userId'] == user_id), None)
+        if not user:
+            return jsonify({'error': 'משתמש לא נמצא'}), 404
+
+        # Protections
+        if user_id == payload['userId']:
+            return jsonify({'error': 'לא ניתן להשבית את החשבון שלך'}), 400
+        if user['userType'] == 'main_admin' and payload['userType'] != 'main_admin':
+            return jsonify({'error': 'רק מנהל ראשי יכול לשנות חשבון מנהל ראשי'}), 403
+        if new_status == 'inactive' and user['userType'] == 'main_admin':
+            actives = [u for u in users if u['userType'] == 'main_admin' and u.get('status', 'active') == 'active']
+            if len(actives) <= 1:
+                return jsonify({'error': 'לא ניתן להשבית את מנהל המערכת הראשי האחרון'}), 400
+
+        user['status'] = new_status
+        save_users(users)
+        print(f'✅ User {user["username"]} status -> {new_status}')
+        return jsonify({'success': True, 'status': new_status})
+    except Exception as e:
+        print(f'Set user status error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון סטטוס משתמש'}), 500
+
+@app.route('/api/users/<user_id>', methods=['DELETE'])
+def delete_user(user_id):
+    """Permanently delete a user and the data linked to them (candidate entity,
+    profile-access records). Historical logs are left intact."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'create_user'):
+            return jsonify({'error': 'אין הרשאה לנהל משתמשים'}), 403
+
+        users = load_users()
+        user = next((u for u in users if u['userId'] == user_id), None)
+        if not user:
+            return jsonify({'error': 'משתמש לא נמצא'}), 404
+
+        # Protections
+        if user_id == payload['userId']:
+            return jsonify({'error': 'לא ניתן למחוק את החשבון שלך'}), 400
+        if user['userType'] == 'main_admin' and payload['userType'] != 'main_admin':
+            return jsonify({'error': 'רק מנהל ראשי יכול למחוק חשבון מנהל ראשי'}), 403
+        if user['userType'] == 'main_admin':
+            admins = [u for u in users if u['userType'] == 'main_admin']
+            if len(admins) <= 1:
+                return jsonify({'error': 'לא ניתן למחוק את מנהל המערכת הראשי האחרון'}), 400
+
+        # Remove the user
+        users = [u for u in users if u['userId'] != user_id]
+        save_users(users)
+
+        # Cascade: remove the linked candidate entity (and its relatives/questionnaire)
+        candidates = load_candidates()
+        new_candidates = [c for c in candidates if c.get('userId') != user_id]
+        if len(new_candidates) != len(candidates):
+            save_candidates(new_candidates)
+
+        # Cascade: remove profile-access records where this user is owner or viewer
+        access = load_profile_access()
+        new_access = [r for r in access if user_id not in (r.get('ownerUserId'), r.get('viewerUserId'))]
+        if len(new_access) != len(access):
+            save_profile_access(new_access)
+
+        print(f'🗑️ User {user["username"]} ({user_id}) deleted')
+        return jsonify({'success': True, 'message': 'המשתמש נמחק'})
+    except Exception as e:
+        print(f'Delete user error: {e}')
+        return jsonify({'error': 'שגיאה במחיקת משתמש'}), 500
+
 SUPPORTED_LANGUAGES = ['he', 'en', 'yi']
 
 @app.route('/api/users/me/language', methods=['PUT'])
@@ -606,6 +783,105 @@ def update_my_language():
     except Exception as e:
         print(f'Update language error: {e}')
         return jsonify({'error': 'שגיאה בעדכון שפה'}), 500
+
+# ---- UI text overrides ("wording edit mode") ----
+
+@app.route('/api/ui-overrides', methods=['GET'])
+def get_ui_overrides():
+    """Per-language UI text overrides. Any authenticated user needs these so the
+    admin's wording fixes apply everywhere."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify({'overrides': load_ui_overrides()})
+    except Exception as e:
+        print(f'Get UI overrides error: {e}')
+        return jsonify({'error': 'שגיאה בטעינת נוסחים'}), 500
+
+@app.route('/api/ui-overrides', methods=['PUT'])
+def update_ui_overrides():
+    """Replace the UI text overrides. Main admin only (the 'wording editor')."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if payload.get('userType') != 'main_admin':
+            return jsonify({'error': 'רק מנהל ראשי יכול לערוך נוסחים'}), 403
+
+        data = request.get_json() or {}
+        incoming = data.get('overrides', {})
+        # Keep only the supported languages, string keys -> string values, drop empties.
+        clean = {}
+        for lang in SUPPORTED_LANGUAGES:
+            entries = incoming.get(lang) or {}
+            if isinstance(entries, dict):
+                clean[lang] = {str(k): str(v) for k, v in entries.items()
+                               if k and v is not None and str(v) != ''}
+        save_ui_overrides(clean)
+        total = sum(len(v) for v in clean.values())
+        print(f'✅ UI overrides saved ({total} entries)')
+        return jsonify({'success': True, 'overrides': clean, 'count': total})
+    except Exception as e:
+        print(f'Update UI overrides error: {e}')
+        return jsonify({'error': 'שגיאה בשמירת נוסחים'}), 500
+
+# ---- Dynamic profile-field schema (part 2: field editor) ----
+
+@app.route('/api/profile-fields', methods=['GET'])
+def get_profile_fields():
+    """The profile-field schema. Any authenticated user needs it to render the
+    first-login wizard and profile tab."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify({'fields': load_profile_fields()})
+    except Exception as e:
+        print(f'Get profile fields error: {e}')
+        return jsonify({'error': 'שגיאה בטעינת שדות'}), 500
+
+@app.route('/api/profile-fields', methods=['PUT'])
+def update_profile_fields():
+    """Replace the profile-field schema (main admin only). Enforces invariants:
+    protected core fields keep their key/type/protected and can't be dropped;
+    only their group/required/order may change. Custom fields are free-form."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if payload.get('userType') != 'main_admin':
+            return jsonify({'error': 'רק מנהל ראשי יכול לערוך שדות'}), 403
+
+        incoming = (request.get_json() or {}).get('fields', [])
+        defaults = {f['key']: f for f in DEFAULT_PROFILE_FIELDS}
+        allowed_types = ('text', 'tel', 'date', 'number', 'select')
+        seen, clean = set(), []
+        for f in incoming:
+            key = str(f.get('key', '')).strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if key in defaults:                       # protected core field
+                d = defaults[key]
+                clean.append({**d, 'group': str(f.get('group') or d['group']), 'required': bool(f.get('required'))})
+            else:                                     # admin-added custom field
+                t = f.get('type') if f.get('type') in allowed_types else 'text'
+                cf = {'key': key, 'label': str(f.get('label') or key), 'type': t,
+                      'group': str(f.get('group') or 'custom'), 'required': bool(f.get('required')), 'protected': False}
+                if t == 'select':
+                    cf['options'] = [str(o) for o in (f.get('options') or []) if str(o).strip()]
+                clean.append(cf)
+        # Safety net: never lose a protected field even if the client omitted it.
+        for k, d in defaults.items():
+            if k not in seen:
+                clean.append(d)
+        save_profile_fields(clean)
+        print(f'✅ Profile-field schema saved ({len(clean)} fields)')
+        return jsonify({'success': True, 'fields': clean})
+    except Exception as e:
+        print(f'Update profile fields error: {e}')
+        return jsonify({'error': 'שגיאה בשמירת שדות'}), 500
 
 # ---- First-login wizard ----
 
@@ -947,6 +1223,13 @@ def can_view_recommendation(rec, payload):
         return False
     if payload.get('userType') == 'main_admin':
         return True
+    # A companion (sub-account) sees recommendations about their linked candidate,
+    # exactly as the recommended candidate would.
+    if payload.get('isCompanion') and payload.get('candidateId'):
+        cand_user = next((c.get('userId') for c in load_candidates()
+                          if c.get('candidateId') == payload['candidateId']), None)
+        if cand_user and rec.get('recommendedUserId') == cand_user:
+            return True
     uid = payload.get('userId')
     if uid and uid in (rec.get('recommenderUserId'), rec.get('recommendedUserId')):
         return True   # creator and the recommended person always see it
@@ -1987,6 +2270,656 @@ def update_candidate_field_visibility(candidate_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/candidates/me/field-visibility', methods=['GET'])
+def get_my_field_visibility():
+    """A candidate views the visibility of their own profile fields."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidate = next((c for c in load_candidates() if c.get('userId') == payload['userId']), None)
+        defaults = load_field_visibility_defaults()
+        overrides = candidate.get('fieldVisibility') if candidate else None
+        resolved = dict(defaults)
+        if overrides:
+            resolved.update(overrides)
+        return jsonify({'defaults': defaults, 'overrides': overrides, 'resolved': resolved,
+                        'usesDefaults': overrides is None})
+    except Exception as e:
+        print(f'Get my field visibility error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת נראות שדות'}), 500
+
+@app.route('/api/candidates/me/field-visibility', methods=['PUT'])
+def update_my_field_visibility():
+    """A candidate sets the visibility of their own profile fields (no admin perm needed).
+    Operates on the user's own candidate entity (created on demand)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        visibility = data.get('fieldVisibility', None)
+        candidates = load_candidates()
+        candidate = _get_or_create_my_candidate(candidates, payload['userId'])
+        candidate['fieldVisibility'] = visibility
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        msg = 'נראות שדות אופסה לברירת המחדל' if visibility is None else 'נראות שדות עודכנה'
+        return jsonify({'success': True, 'message': msg})
+    except Exception as e:
+        print(f'Update my field visibility error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון נראות שדות'}), 500
+
+# ==================== CANDIDATE COMPANIONS (sub-accounts) ====================
+# Companions ride on a candidate's slot (stored on the candidate, not in the users
+# collection). Managed by staff; they get a restricted role at login.
+def _username_taken(username):
+    u = (username or '').lower()
+    if any((x.get('username') or '').lower() == u for x in load_users()):
+        return True
+    for c in load_candidates():
+        if any((comp.get('username') or '').lower() == u for comp in (c.get('companions') or [])):
+            return True
+    return False
+
+def _sanitize_companion(comp):
+    return {k: v for k, v in comp.items() if k != 'passwordHash'}
+
+def _can_manage_companions(payload):
+    return has_permission(payload, 'add_candidate') or payload.get('userType') == 'main_admin'
+
+@app.route('/api/candidates/<candidate_id>/companions', methods=['GET'])
+def list_companions(candidate_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidate = next((c for c in load_candidates() if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        if not (_can_manage_companions(payload) or _acting_candidate_id(payload) == candidate_id):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        return jsonify({'companions': [_sanitize_companion(c) for c in (candidate.get('companions') or [])]})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/candidates/<candidate_id>/companions', methods=['POST'])
+def add_companion(candidate_id):
+    """Add a companion (sub-account) to a candidate. Initial password = idNumber."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        # The candidate may add companions to their own slot; otherwise staff only.
+        is_self = payload.get('userType') == 'candidate' and _acting_candidate_id(payload) == candidate_id
+        if not (_can_manage_companions(payload) or is_self):
+            return jsonify({'error': 'אין הרשאה לנהל מלווים'}), 403
+        data = request.get_json() or {}
+        username = (data.get('username') or '').strip()
+        id_number = (data.get('idNumber') or '').strip()
+        if not username or not id_number:
+            return jsonify({'error': 'שם משתמש ומספר זיהוי (סיסמה ראשונית) נדרשים'}), 400
+        import re as _re
+        if not _re.match(r'^[A-Za-z][A-Za-z0-9]{2,}$', username):
+            return jsonify({'error': 'שם משתמש חייב להיות באנגלית, לפחות 3 תווים, ולהתחיל באות'}), 400
+        if _username_taken(username):
+            return jsonify({'error': 'שם משתמש כבר קיים'}), 409
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        now = datetime.now().isoformat()
+        comp = {
+            'companionId': 'comp_' + uuid4().hex[:10], 'username': username,
+            'passwordHash': generate_password_hash(id_number), 'idNumber': id_number,
+            'firstName': (data.get('firstName') or '').strip(), 'relation': (data.get('relation') or '').strip(),
+            'mustChangePassword': True, 'status': 'active',
+            # The candidate must consent before a companion may view their info.
+            # A candidate adding their own companion approves it implicitly.
+            'approvalStatus': 'approved' if is_self else 'pending',
+            'createdBy': payload['userId'], 'createdAt': now,
+        }
+        if is_self:
+            comp['approvedBy'] = payload['userId']
+            comp['approvedByType'] = 'candidate'
+            comp['approvedAt'] = now
+        candidate.setdefault('companions', []).append(comp)
+        candidate['updatedAt'] = now
+        save_candidates(candidates)
+        msg = ('מלווה נוצר ואושר. סיסמה ראשונית: ' + id_number) if is_self else \
+              ('מלווה נוצר. ממתין לאישור המועמד. סיסמה ראשונית: ' + id_number)
+        return jsonify({'success': True, 'companion': _sanitize_companion(comp), 'message': msg}), 201
+    except Exception as e:
+        print(f'Add companion error: {e}')
+        return jsonify({'error': 'שגיאה ביצירת מלווה'}), 500
+
+@app.route('/api/candidates/<candidate_id>/companions/<companion_id>', methods=['DELETE'])
+def delete_companion(candidate_id, companion_id):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        is_self = payload.get('userType') == 'candidate' and _acting_candidate_id(payload) == candidate_id
+        if not (_can_manage_companions(payload) or is_self):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        before = len(candidate.get('companions') or [])
+        candidate['companions'] = [c for c in (candidate.get('companions') or []) if c.get('companionId') != companion_id]
+        if len(candidate['companions']) == before:
+            return jsonify({'error': 'מלווה לא נמצא'}), 404
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/candidates/<candidate_id>/companions/<companion_id>/approve', methods=['POST'])
+def approve_companion(candidate_id, companion_id):
+    """Approve a companion. Normally only the candidate themselves may consent;
+    main_admin may approve in exceptional cases but must record a justification."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        is_self = payload.get('userType') == 'candidate' and _acting_candidate_id(payload) == candidate_id
+        is_admin = payload.get('userType') == 'main_admin'
+        if not (is_self or is_admin):
+            return jsonify({'error': 'רק המועמד עצמו (או מנהל מערכת במקרה חריג) יכול לאשר מלווה'}), 403
+        data = request.get_json() or {}
+        reason = (data.get('reason') or '').strip()
+        # An admin override REQUIRES documentation of why the candidate didn't approve.
+        if is_admin and not is_self and not reason:
+            return jsonify({'error': 'אישור מנהל חריג מחייב תיעוד נימוק'}), 400
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        comp = next((c for c in (candidate.get('companions') or []) if c.get('companionId') == companion_id), None)
+        if not comp:
+            return jsonify({'error': 'מלווה לא נמצא'}), 404
+        now = datetime.now().isoformat()
+        comp['approvalStatus'] = 'approved'
+        comp['approvedBy'] = payload['userId']
+        comp['approvedByType'] = 'candidate' if is_self else 'admin'
+        comp['approvedAt'] = now
+        if not is_self:
+            comp['adminApprovalReason'] = reason
+        candidate['updatedAt'] = now
+        save_candidates(candidates)
+        return jsonify({'success': True, 'companion': _sanitize_companion(comp)})
+    except Exception as e:
+        print(f'Approve companion error: {e}')
+        return jsonify({'error': 'שגיאה באישור מלווה'}), 500
+
+# ==================== FINANCIAL QUESTIONNAIRE (companion-fillable) ====================
+FINANCIAL_FIELDS = ['commitmentTotal', 'housing', 'monthlySupport', 'supportYears', 'notes']
+
+@app.route('/api/candidates/me/financial', methods=['GET'])
+def get_my_financial():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        cid = _acting_candidate_id(payload)
+        cand = next((c for c in load_candidates() if c.get('candidateId') == cid), None) if cid else None
+        return jsonify({'financial': (cand.get('financialQuestionnaire') if cand else None) or {}, 'fields': FINANCIAL_FIELDS})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/candidates/me/financial', methods=['PUT'])
+def update_my_financial():
+    """A companion (or the candidate) fills the financial questionnaire."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not (has_permission(payload, 'fill_financial_questionnaire') or payload.get('userType') == 'candidate'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        cid = _acting_candidate_id(payload)
+        candidates = load_candidates()
+        cand = next((c for c in candidates if c.get('candidateId') == cid), None)
+        if not cand:
+            return jsonify({'error': 'פרופיל מועמד לא נמצא'}), 404
+        data = request.get_json() or {}
+        fin = cand.get('financialQuestionnaire') or {}
+        for f in FINANCIAL_FIELDS:
+            if f in data:
+                fin[f] = '' if data[f] is None else str(data[f]).strip()
+        fin['updatedAt'] = datetime.now().isoformat()
+        fin['updatedBy'] = payload['userId']
+        cand['financialQuestionnaire'] = fin
+        cand['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True, 'financial': fin})
+    except Exception as e:
+        print(f'Update financial error: {e}')
+        return jsonify({'error': 'שגיאה בשמירת השאלון הכלכלי'}), 500
+
+# ==================== OFFERS (candidate offers tab + status approval) ====================
+# An offer pairs two candidates, is created by a matchmaker, and carries a status.
+# A candidate may REQUEST a status change; it then waits for approval by a user whose
+# rank is at least the candidate's required approver level. The per-candidate approver
+# config is hierarchy-locked: only a user at or above the rank that set it may change it.
+
+OFFER_STATUSES = ['active', 'in_process', 'interested_check', 'not_suitable', 'rejected', 'archived']
+_APPROVER_RANK = {'matchmaker': 1, 'senior_matchmaker': 2, 'main_admin': 3}
+
+def _user_rank(user_type):
+    return {'main_admin': 3, 'admin': 3, 'senior_matchmaker': 2,
+            'matchmaker': 1, 'medical_matchmaker': 1}.get(user_type, 0)
+
+def _candidate_approver_level(candidate):
+    cfg = (candidate or {}).get('offerApprovalConfig')
+    if cfg and cfg.get('level') in _APPROVER_RANK:
+        return cfg['level']
+    return (load_offer_settings() or {}).get('defaultApproverLevel', 'matchmaker')
+
+def _assigned_matchmaker(candidate_id):
+    """userId of the matchmaker with an approved assignment for this candidate (or None)."""
+    if not candidate_id:
+        return None
+    for a in load_assignments():
+        if a.get('candidateId') == candidate_id and a.get('status') == 'approved':
+            return a.get('matchmakerId')
+    return None
+
+def _can_approve_offer(payload, candidate):
+    """Who may approve an offer status change for `candidate`: their rank must meet
+    the candidate's required level; a senior/admin (rank>=2) oversees anyone, while a
+    plain matchmaker (rank 1) may only approve their OWN assigned candidate."""
+    rank = _user_rank(payload['userType'])
+    if rank < _APPROVER_RANK.get(_candidate_approver_level(candidate), 1):
+        return False
+    if rank >= 2:
+        return True
+    return _assigned_matchmaker((candidate or {}).get('candidateId')) == payload['userId']
+
+def _offer_limited_side(candidate):
+    """Limited details of the other side shown to a candidate: name, parents, age,
+    marital status, city, #children, photo. All other details are matchmaker-only."""
+    d = (candidate or {}).get('personalDetails') or {}
+    if not d:  # self-service candidate keeps data on the linked user profile
+        u = next((x for x in load_users() if x.get('userId') == (candidate or {}).get('userId')), None)
+        d = (u or {}).get('profile') or {}
+    age = None
+    bd = str(d.get('birthDate') or '')
+    if len(bd) >= 10:
+        try:
+            from datetime import date
+            y, m, day = int(bd[0:4]), int(bd[5:7]), int(bd[8:10])
+            t = date.today()
+            age = t.year - y - ((t.month, t.day) < (m, day))
+        except Exception:
+            age = None
+    return {
+        'candidateId': (candidate or {}).get('candidateId'),
+        'firstName': d.get('firstName', ''), 'lastName': d.get('lastName', ''),
+        'fatherName': d.get('fatherName', ''), 'motherName': d.get('motherName', ''),
+        'age': age, 'maritalStatus': d.get('maritalStatus', ''),
+        'city': d.get('city', ''), 'numberOfChildren': d.get('numberOfChildren', ''),
+        'hasPhoto': _candidate_profile_photo((candidate or {}).get('candidateId')) is not None,
+    }
+
+def _candidate_profile_photo(candidate_id):
+    """The candidate's profile photo = their first PUBLIC image file (if any)."""
+    if not candidate_id:
+        return None
+    for f in load_uploads_meta():
+        if f.get('candidateId') != candidate_id:
+            continue
+        vis = (f.get('visibility') or {}).get('level', 'private')
+        if vis == 'public' and ((f.get('mimeType') or '').startswith('image/') or f.get('type') == 'image'):
+            return f
+    return None
+
+def _my_candidate_id(user_id, candidates=None):
+    candidates = candidates if candidates is not None else load_candidates()
+    c = next((x for x in candidates if x.get('userId') == user_id), None)
+    return c['candidateId'] if c else None
+
+def _acting_candidate_id(payload, candidates=None):
+    """The candidate a request acts on. A companion (sub-account) acts on its linked
+    candidate; a candidate acts on their own entity."""
+    if payload.get('candidateId'):
+        return payload['candidateId']
+    return _my_candidate_id(payload.get('userId'), candidates)
+
+@app.route('/api/offers', methods=['POST'])
+def create_offer():
+    """A matchmaker creates an offer pairing two candidates."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'send_offers'):
+            return jsonify({'error': 'אין הרשאה לשלוח הצעות'}), 403
+        data = request.get_json() or {}
+        a = (data.get('candidateAId') or '').strip()
+        b = (data.get('candidateBId') or '').strip()
+        if not a or not b or a == b:
+            return jsonify({'error': 'יש לבחור שני מועמדים שונים'}), 400
+        status = data.get('status', 'active')
+        if status not in OFFER_STATUSES:
+            status = 'active'
+        candidates = load_candidates()
+        ids = {c.get('candidateId') for c in candidates}
+        if a not in ids or b not in ids:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        offers = load_offers()
+        dup = next((o for o in offers if {o['candidateAId'], o['candidateBId']} == {a, b}), None)
+        if dup:
+            return jsonify({'error': 'כבר קיימת הצעה בין שני המועמדים', 'offerId': dup['offerId']}), 409
+        now = datetime.now().isoformat()
+        nm = payload.get('username', '')
+        offer = {
+            'offerId': str(uuid4()), 'candidateAId': a, 'candidateBId': b, 'status': status,
+            'statusHistory': [{'status': status, 'by': payload['userId'], 'byName': nm,
+                               'byRole': payload['userType'], 'at': now, 'note': data.get('note', '')}],
+            'pendingChange': None, 'createdBy': payload['userId'], 'createdByName': nm,
+            'createdAt': now, 'updatedAt': now, 'notes': data.get('notes', ''),
+        }
+        offers.append(offer)
+        save_offers(offers)
+        return jsonify({'success': True, 'offer': offer}), 201
+    except Exception as e:
+        print(f'Create offer error: {e}')
+        return jsonify({'error': 'שגיאה ביצירת הצעה'}), 500
+
+@app.route('/api/offers', methods=['GET'])
+def list_offers():
+    """Full offer list for staff (matchmaker desks / admin)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not (has_permission(payload, 'send_offers') or _user_rank(payload['userType']) >= 1):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        candidates = load_candidates()
+        by_id = {c.get('candidateId'): c for c in candidates}
+        def nm(cid):
+            d = (by_id.get(cid) or {}).get('personalDetails') or {}
+            return f"{d.get('firstName','')} {d.get('lastName','')}".strip() or cid
+        names = _user_name_map()
+        cand_mm = {a.get('candidateId'): a.get('matchmakerId') for a in load_assignments() if a.get('status') == 'approved'}
+        def asg(cid):
+            mm = cand_mm.get(cid)
+            return names.get(mm, '') if mm else ''
+        out = []
+        for o in load_offers():
+            out.append({**o, 'candidateAName': nm(o['candidateAId']), 'candidateBName': nm(o['candidateBId']),
+                        'approverLevelA': _candidate_approver_level(by_id.get(o['candidateAId'])),
+                        'approverLevelB': _candidate_approver_level(by_id.get(o['candidateBId'])),
+                        'assignedAName': asg(o['candidateAId']), 'assignedBName': asg(o['candidateBId'])})
+        out.sort(key=lambda o: o.get('updatedAt', ''), reverse=True)
+        return jsonify({'offers': out})
+    except Exception as e:
+        print(f'List offers error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת הצעות'}), 500
+
+@app.route('/api/offers/me', methods=['GET'])
+def my_offers():
+    """A candidate's offers, with only the limited view of the other side."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidates = load_candidates()
+        my_cid = _acting_candidate_id(payload, candidates)
+        by_id = {c.get('candidateId'): c for c in candidates}
+        out = []
+        if my_cid:
+            for o in load_offers():
+                if my_cid not in (o['candidateAId'], o['candidateBId']):
+                    continue
+                other_id = o['candidateBId'] if o['candidateAId'] == my_cid else o['candidateAId']
+                out.append({
+                    'offerId': o['offerId'], 'status': o['status'],
+                    'statusHistory': o.get('statusHistory', []),
+                    'pendingChange': o.get('pendingChange'),
+                    'createdAt': o['createdAt'], 'updatedAt': o.get('updatedAt'),
+                    'otherSide': _offer_limited_side(by_id.get(other_id)),
+                })
+        out.sort(key=lambda o: o.get('updatedAt') or '', reverse=True)
+        return jsonify({'offers': out, 'statuses': OFFER_STATUSES})
+    except Exception as e:
+        print(f'My offers error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת ההצעות'}), 500
+
+@app.route('/api/offers/pending-approval', methods=['GET'])
+def offers_pending_approval():
+    """Offers with a pending candidate status-change request that THIS user is
+    entitled to approve (assigned matchmaker / senior / admin). Empty for
+    candidates and companions."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidates = load_candidates()
+        by_id = {c.get('candidateId'): c for c in candidates}
+        def nm(cid):
+            d = (by_id.get(cid) or {}).get('personalDetails') or {}
+            return f"{d.get('firstName','')} {d.get('lastName','')}".strip() or cid
+        out = []
+        for o in load_offers():
+            pend = o.get('pendingChange')
+            if not pend:
+                continue
+            if _can_approve_offer(payload, by_id.get(pend.get('requestedByCandidateId'))):
+                out.append({'offerId': o['offerId'], 'status': o['status'], 'pendingChange': pend,
+                            'candidateAName': nm(o['candidateAId']), 'candidateBName': nm(o['candidateBId'])})
+        out.sort(key=lambda o: (o.get('pendingChange') or {}).get('requestedAt', ''), reverse=True)
+        return jsonify({'offers': out})
+    except Exception as e:
+        print(f'Pending approval error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת הצעות לאישור'}), 500
+
+@app.route('/api/offers/<offer_id>/photo', methods=['GET'])
+def serve_offer_photo(offer_id):
+    """Serve the profile photo of the OTHER side of an offer to a candidate who is
+    a member of that offer (limited view). Accepts ?token= for use in <img src>."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        offer = next((o for o in load_offers() if o['offerId'] == offer_id), None)
+        if not offer:
+            return jsonify({'error': 'הצעה לא נמצאה'}), 404
+        my_cid = _acting_candidate_id(payload)
+        if not my_cid or my_cid not in (offer['candidateAId'], offer['candidateBId']):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        other_id = offer['candidateBId'] if offer['candidateAId'] == my_cid else offer['candidateAId']
+        photo = _candidate_profile_photo(other_id)
+        if not photo:
+            return jsonify({'error': 'אין תמונה'}), 404
+        directory = os.path.join(UPLOADS_DIR, os.path.dirname(photo['storedAs']))
+        return send_from_directory(directory, os.path.basename(photo['storedAs']), as_attachment=False)
+    except Exception as e:
+        print(f'Serve offer photo error: {e}')
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/offers/<offer_id>/request-status', methods=['POST'])
+def request_offer_status(offer_id):
+    """A candidate requests a status change on one of their offers (awaits approval)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        new_status = data.get('status')
+        if new_status not in OFFER_STATUSES:
+            return jsonify({'error': 'סטטוס לא תקין'}), 400
+        candidates = load_candidates()
+        my_cid = _acting_candidate_id(payload, candidates)
+        offers = load_offers()
+        offer = next((o for o in offers if o['offerId'] == offer_id), None)
+        if not offer:
+            return jsonify({'error': 'הצעה לא נמצאה'}), 404
+        if not my_cid or my_cid not in (offer['candidateAId'], offer['candidateBId']):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        offer['pendingChange'] = {
+            'requestedStatus': new_status, 'requestedByCandidateId': my_cid,
+            'requestedBy': payload['userId'], 'requestedByName': payload.get('username', ''),
+            'requestedAt': datetime.now().isoformat(), 'note': (data.get('note') or '').strip(),
+        }
+        offer['updatedAt'] = datetime.now().isoformat()
+        save_offers(offers)
+        return jsonify({'success': True})
+    except Exception as e:
+        print(f'Request offer status error: {e}')
+        return jsonify({'error': 'שגיאה בבקשת שינוי סטטוס'}), 500
+
+def _apply_offer_status(offer, new_status, payload, note=''):
+    now = datetime.now().isoformat()
+    offer['status'] = new_status
+    offer.setdefault('statusHistory', []).append({
+        'status': new_status, 'by': payload['userId'], 'byName': payload.get('username', ''),
+        'byRole': payload['userType'], 'at': now, 'note': note})
+    offer['pendingChange'] = None
+    offer['updatedAt'] = now
+
+@app.route('/api/offers/<offer_id>/approve', methods=['POST'])
+def approve_offer_status(offer_id):
+    """Approve the pending status change. The approver's rank must be at least the
+    requesting candidate's required approver level (main_admin always)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidates = load_candidates()
+        by_id = {c.get('candidateId'): c for c in candidates}
+        offers = load_offers()
+        offer = next((o for o in offers if o['offerId'] == offer_id), None)
+        if not offer:
+            return jsonify({'error': 'הצעה לא נמצאה'}), 404
+        pend = offer.get('pendingChange')
+        if not pend:
+            return jsonify({'error': 'אין בקשה ממתינה'}), 400
+        if not _can_approve_offer(payload, by_id.get(pend.get('requestedByCandidateId'))):
+            return jsonify({'error': 'אין לך הרשאה לאשר שינוי זה'}), 403
+        _apply_offer_status(offer, pend['requestedStatus'], payload, pend.get('note', ''))
+        save_offers(offers)
+        return jsonify({'success': True, 'status': offer['status']})
+    except Exception as e:
+        print(f'Approve offer status error: {e}')
+        return jsonify({'error': 'שגיאה באישור'}), 500
+
+@app.route('/api/offers/<offer_id>/reject', methods=['POST'])
+def reject_offer_status(offer_id):
+    """Reject (discard) the pending status change."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidates = load_candidates()
+        by_id = {c.get('candidateId'): c for c in candidates}
+        offers = load_offers()
+        offer = next((o for o in offers if o['offerId'] == offer_id), None)
+        if not offer:
+            return jsonify({'error': 'הצעה לא נמצאה'}), 404
+        pend = offer.get('pendingChange')
+        if not pend:
+            return jsonify({'error': 'אין בקשה ממתינה'}), 400
+        if not _can_approve_offer(payload, by_id.get(pend.get('requestedByCandidateId'))):
+            return jsonify({'error': 'אין לך הרשאה'}), 403
+        offer['pendingChange'] = None
+        offer['updatedAt'] = datetime.now().isoformat()
+        save_offers(offers)
+        return jsonify({'success': True})
+    except Exception as e:
+        print(f'Reject offer status error: {e}')
+        return jsonify({'error': 'שגיאה בדחייה'}), 500
+
+@app.route('/api/offers/<offer_id>/status', methods=['PUT'])
+def set_offer_status(offer_id):
+    """A matchmaker sets an offer status directly (no candidate request needed)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'send_offers'):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        data = request.get_json() or {}
+        new_status = data.get('status')
+        if new_status not in OFFER_STATUSES:
+            return jsonify({'error': 'סטטוס לא תקין'}), 400
+        offers = load_offers()
+        offer = next((o for o in offers if o['offerId'] == offer_id), None)
+        if not offer:
+            return jsonify({'error': 'הצעה לא נמצאה'}), 404
+        _apply_offer_status(offer, new_status, payload, (data.get('note') or '').strip())
+        save_offers(offers)
+        return jsonify({'success': True, 'status': new_status})
+    except Exception as e:
+        print(f'Set offer status error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון סטטוס'}), 500
+
+@app.route('/api/offer-settings', methods=['GET'])
+def get_offer_settings():
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        return jsonify(load_offer_settings())
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/offer-settings', methods=['PUT'])
+def update_offer_settings():
+    """Set the global default approver level (main_admin only)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if payload['userType'] != 'main_admin':
+            return jsonify({'error': 'רק מנהל מערכת ראשי'}), 403
+        data = request.get_json() or {}
+        level = data.get('defaultApproverLevel')
+        if level not in _APPROVER_RANK:
+            return jsonify({'error': 'רמה לא תקינה'}), 400
+        save_offer_settings({'defaultApproverLevel': level})
+        return jsonify({'success': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/candidates/<candidate_id>/offer-approval', methods=['PUT'])
+def set_candidate_offer_approval(candidate_id):
+    """Per-candidate approver level for offer status changes, hierarchy-locked:
+    a user may change it only if their rank >= the rank that last set it. Passing
+    level=null reverts to the global default (same rank rule)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        my_rank = _user_rank(payload['userType'])
+        if my_rank < 1:
+            return jsonify({'error': 'אין הרשאה'}), 403
+        data = request.get_json() or {}
+        level = data.get('level')  # one of the approver levels, or None to reset
+        if level is not None and level not in _APPROVER_RANK:
+            return jsonify({'error': 'רמה לא תקינה'}), 400
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('candidateId') == candidate_id), None)
+        if not candidate:
+            return jsonify({'error': 'מועמד לא נמצא'}), 404
+        existing = candidate.get('offerApprovalConfig')
+        locked_rank = existing.get('setByRank', 0) if existing else 0
+        if my_rank < locked_rank:
+            return jsonify({'error': 'ההגדרה ננעלה על-ידי דרגה גבוהה יותר ולא ניתנת לשינוי'}), 403
+        if level is None:
+            candidate['offerApprovalConfig'] = None
+        else:
+            candidate['offerApprovalConfig'] = {'level': level, 'setByRank': my_rank,
+                                                'setBy': payload['userId'], 'setAt': datetime.now().isoformat()}
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True, 'offerApprovalConfig': candidate['offerApprovalConfig']})
+    except Exception as e:
+        print(f'Set candidate offer approval error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון מאשר'}), 500
+
 # ==================== FILE UPLOADS ====================
 
 UPLOADS_DIR = os.path.join(DATA_DIR, 'uploads')
@@ -2361,6 +3294,298 @@ def delete_relative(candidate_id, relative_id):
     except Exception as e:
         print(f'Delete relative error: {e}')
         return jsonify({'error': 'שגיאה בהסרת קרוב משפחה'}), 500
+
+# ---- Candidate self-service relatives (part 6: "my relatives") ----
+# A candidate manages the relatives on their OWN linked candidate entity without
+# needing the admin-level add_candidate/search_relatives permissions. The
+# forbidden-marriage protections (only main_admin may remove a mark) are kept.
+
+def _get_or_create_my_candidate(candidates, user_id):
+    """Return the candidate entity linked to user_id, creating a minimal one if needed."""
+    candidate = next((c for c in candidates if c.get('userId') == user_id), None)
+    if candidate is None:
+        candidate = {
+            'candidateId': str(uuid4()), 'userId': user_id, 'status': 'registration',
+            'relatives': [], 'createdAt': datetime.now().isoformat(),
+            'updatedAt': datetime.now().isoformat()
+        }
+        candidates.append(candidate)
+    return candidate
+
+@app.route('/api/candidates/me/relatives/search', methods=['POST'])
+def search_my_relatives():
+    """A candidate searches existing candidates that may be their relatives."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        first = (data.get('firstName') or '').strip()
+        last = (data.get('lastName') or '').strip()
+        gender = data.get('gender')
+        results = []
+        for c in load_candidates():
+            if c.get('userId') == payload['userId']:
+                continue
+            d = c.get('personalDetails') or {}
+            fn = (d.get('firstName') or '').strip()
+            ln = (d.get('lastName') or '').strip()
+            if not ((first and first in fn) or (last and last in ln)):
+                continue
+            if gender and d.get('gender') and d.get('gender') != gender:
+                continue
+            results.append(_relative_public_details(c))
+        return jsonify({'results': results, 'count': len(results)})
+    except Exception as e:
+        print(f'Search my relatives error: {e}')
+        return jsonify({'error': 'שגיאה בחיפוש קרובי משפחה'}), 500
+
+@app.route('/api/candidates/me/relatives', methods=['POST'])
+def add_my_relative():
+    """A candidate adds a relative to their own profile (may mark forbidden marriage)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        candidates = load_candidates()
+        candidate = _get_or_create_my_candidate(candidates, payload['userId'])
+        relative = {
+            'relativeId': str(uuid4()),
+            'firstName': (data.get('firstName') or '').strip(),
+            'lastName': (data.get('lastName') or '').strip(),
+            'gender': data.get('gender', ''),
+            'relationType': (data.get('relationType') or '').strip(),
+            'matchedCandidateId': data.get('matchedCandidateId'),
+            'confirmedRelative': bool(data.get('confirmedRelative')),
+            'forbiddenMarriage': bool(data.get('forbiddenMarriage')),
+            'willingToMatch': bool(data.get('willingToMatch')),
+            'addedBy': payload['userId'],
+            'addedAt': datetime.now().isoformat(),
+        }
+        candidate.setdefault('relatives', []).append(relative)
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True, 'relative': relative}), 201
+    except Exception as e:
+        print(f'Add my relative error: {e}')
+        return jsonify({'error': 'שגיאה בהוספת קרוב משפחה'}), 500
+
+@app.route('/api/candidates/me/relatives/<relative_id>', methods=['PUT'])
+def update_my_relative(relative_id):
+    """A candidate updates one of their own relatives."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('userId') == payload['userId']), None)
+        if not candidate:
+            return jsonify({'error': 'פרופיל מועמד לא נמצא'}), 404
+        relative = next((r for r in candidate.get('relatives', []) if r['relativeId'] == relative_id), None)
+        if not relative:
+            return jsonify({'error': 'קרוב משפחה לא נמצא'}), 404
+        if 'forbiddenMarriage' in data:
+            new_forbidden = bool(data['forbiddenMarriage'])
+            # only main_admin may REMOVE an existing forbidden-marriage mark
+            if relative.get('forbiddenMarriage') and not new_forbidden and payload['userType'] != 'main_admin':
+                return jsonify({'error': 'רק מנהל ראשי יכול לבטל סימון פסול חיתון'}), 403
+            relative['forbiddenMarriage'] = new_forbidden
+            if new_forbidden:
+                relative['willingToMatch'] = False
+        for f in ('firstName', 'lastName', 'gender', 'relationType', 'confirmedRelative'):
+            if f in data:
+                relative[f] = data[f]
+        if 'willingToMatch' in data and not relative.get('forbiddenMarriage'):
+            relative['willingToMatch'] = bool(data['willingToMatch'])
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True, 'relative': relative})
+    except Exception as e:
+        print(f'Update my relative error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון קרוב משפחה'}), 500
+
+@app.route('/api/candidates/me/relatives/<relative_id>', methods=['DELETE'])
+def delete_my_relative(relative_id):
+    """A candidate removes one of their own relatives (forbidden ones need main_admin)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        candidates = load_candidates()
+        candidate = next((c for c in candidates if c.get('userId') == payload['userId']), None)
+        if not candidate:
+            return jsonify({'error': 'פרופיל מועמד לא נמצא'}), 404
+        relative = next((r for r in candidate.get('relatives', []) if r['relativeId'] == relative_id), None)
+        if not relative:
+            return jsonify({'error': 'קרוב משפחה לא נמצא'}), 404
+        if relative.get('forbiddenMarriage') and payload['userType'] != 'main_admin':
+            return jsonify({'error': 'רק מנהל ראשי יכול להסיר קרוב המסומן כפסול חיתון'}), 403
+        candidate['relatives'] = [r for r in candidate.get('relatives', []) if r['relativeId'] != relative_id]
+        candidate['updatedAt'] = datetime.now().isoformat()
+        save_candidates(candidates)
+        return jsonify({'success': True})
+    except Exception as e:
+        print(f'Delete my relative error: {e}')
+        return jsonify({'error': 'שגיאה בהסרת קרוב משפחה'}), 500
+
+# ==================== PROFILE-VIEW ACCESS SHARING (part 6) ====================
+# Lets a candidate (a) grant a specific person access to view their profile and
+# (b) request to view someone else's profile (owner / main_admin approves).
+
+def _pa_user_name(u):
+    prof = (u or {}).get('profile') or {}
+    return ' '.join(filter(None, [prof.get('firstName'), prof.get('lastName')])).strip() or (u or {}).get('username', '')
+
+@app.route('/api/users/lookup', methods=['GET'])
+def lookup_users():
+    """Minimal directory lookup so a candidate can pick someone to grant/request
+    profile access to. Returns limited fields; requires a query of >= 2 chars."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        q = (request.args.get('q') or '').strip().lower()
+        if len(q) < 2:
+            return jsonify({'results': []})
+        results = []
+        for u in load_users():
+            if u['userId'] == payload['userId']:
+                continue
+            prof = u.get('profile') or {}
+            name = _pa_user_name(u)
+            hay = ' '.join(filter(None, [u.get('username'), name, prof.get('idNumber'), u.get('email')])).lower()
+            if q in hay:
+                results.append({'userId': u['userId'], 'username': u['username'],
+                                'name': name, 'userType': u['userType']})
+            if len(results) >= 20:
+                break
+        return jsonify({'results': results})
+    except Exception as e:
+        print(f'User lookup error: {e}')
+        return jsonify({'error': 'שגיאה בחיפוש משתמשים'}), 500
+
+@app.route('/api/profile-access/me', methods=['GET'])
+def get_my_profile_access():
+    """Profile-access records touching the current user, split into asOwner / asViewer."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        me = payload['userId']
+        users = {u['userId']: u for u in load_users()}
+        records = load_profile_access()
+        def shape(r, other_id):
+            other = users.get(other_id)
+            return {**r, 'otherUserId': other_id, 'otherName': _pa_user_name(other),
+                    'otherUsername': (other or {}).get('username', '')}
+        as_owner = [shape(r, r['viewerUserId']) for r in records if r['ownerUserId'] == me]
+        as_viewer = [shape(r, r['ownerUserId']) for r in records if r['viewerUserId'] == me]
+        return jsonify({'asOwner': as_owner, 'asViewer': as_viewer})
+    except Exception as e:
+        print(f'Get profile access error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת הרשאות צפייה'}), 500
+
+@app.route('/api/profile-access/grant', methods=['POST'])
+def grant_profile_access():
+    """Owner grants a specific viewer access to view the owner's profile."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        viewer_id = (data.get('viewerUserId') or '').strip()
+        if not viewer_id:
+            return jsonify({'error': 'חסר משתמש לשיתוף'}), 400
+        if viewer_id == payload['userId']:
+            return jsonify({'error': 'לא ניתן לשתף עם עצמך'}), 400
+        if viewer_id not in {u['userId'] for u in load_users()}:
+            return jsonify({'error': 'המשתמש לא נמצא'}), 404
+        records = load_profile_access()
+        existing = next((r for r in records if r['ownerUserId'] == payload['userId'] and r['viewerUserId'] == viewer_id), None)
+        if existing:
+            existing['status'] = 'granted'
+            existing['decidedAt'] = datetime.now().isoformat()
+        else:
+            records.append({'id': str(uuid4()), 'ownerUserId': payload['userId'], 'viewerUserId': viewer_id,
+                            'status': 'granted', 'createdBy': payload['userId'],
+                            'createdAt': datetime.now().isoformat(), 'decidedAt': datetime.now().isoformat()})
+        save_profile_access(records)
+        return jsonify({'success': True}), 201
+    except Exception as e:
+        print(f'Grant profile access error: {e}')
+        return jsonify({'error': 'שגיאה בשיתוף הפרופיל'}), 500
+
+@app.route('/api/profile-access/request', methods=['POST'])
+def request_profile_access():
+    """Viewer requests access to another user's profile (pending owner approval)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        data = request.get_json() or {}
+        owner_id = (data.get('ownerUserId') or '').strip()
+        if not owner_id:
+            return jsonify({'error': 'חסר פרופיל מבוקש'}), 400
+        if owner_id == payload['userId']:
+            return jsonify({'error': 'זה הפרופיל שלך'}), 400
+        if owner_id not in {u['userId'] for u in load_users()}:
+            return jsonify({'error': 'המשתמש לא נמצא'}), 404
+        records = load_profile_access()
+        existing = next((r for r in records if r['ownerUserId'] == owner_id and r['viewerUserId'] == payload['userId']), None)
+        if existing:
+            return jsonify({'success': True, 'status': existing['status']})
+        records.append({'id': str(uuid4()), 'ownerUserId': owner_id, 'viewerUserId': payload['userId'],
+                        'status': 'pending', 'createdBy': payload['userId'],
+                        'createdAt': datetime.now().isoformat(), 'decidedAt': None})
+        save_profile_access(records)
+        return jsonify({'success': True, 'status': 'pending'}), 201
+    except Exception as e:
+        print(f'Request profile access error: {e}')
+        return jsonify({'error': 'שגיאה בבקשת צפייה'}), 500
+
+@app.route('/api/profile-access/<record_id>/approve', methods=['POST'])
+def approve_profile_access(record_id):
+    """Owner (or main_admin) approves a pending request."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        records = load_profile_access()
+        rec = next((r for r in records if r['id'] == record_id), None)
+        if not rec:
+            return jsonify({'error': 'בקשה לא נמצאה'}), 404
+        if rec['ownerUserId'] != payload['userId'] and payload['userType'] != 'main_admin':
+            return jsonify({'error': 'אין הרשאה לאשר בקשה זו'}), 403
+        rec['status'] = 'granted'
+        rec['decidedAt'] = datetime.now().isoformat()
+        save_profile_access(records)
+        return jsonify({'success': True})
+    except Exception as e:
+        print(f'Approve profile access error: {e}')
+        return jsonify({'error': 'שגיאה באישור הבקשה'}), 500
+
+@app.route('/api/profile-access/<record_id>', methods=['DELETE'])
+def delete_profile_access(record_id):
+    """Revoke a grant, decline a request, or cancel one's own request
+    (allowed for the owner, the viewer, or main_admin)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        records = load_profile_access()
+        rec = next((r for r in records if r['id'] == record_id), None)
+        if not rec:
+            return jsonify({'error': 'רשומה לא נמצאה'}), 404
+        if payload['userId'] not in (rec['ownerUserId'], rec['viewerUserId']) and payload['userType'] != 'main_admin':
+            return jsonify({'error': 'אין הרשאה'}), 403
+        records = [r for r in records if r['id'] != record_id]
+        save_profile_access(records)
+        return jsonify({'success': True})
+    except Exception as e:
+        print(f'Delete profile access error: {e}')
+        return jsonify({'error': 'שגיאה בהסרת הרשאה'}), 500
 
 @app.route('/api/candidates/<candidate_id>/status', methods=['PUT'])
 def update_candidate_status(candidate_id):
@@ -2770,12 +3995,43 @@ def _cand_name(c, names=None):
     name = (str(p.get('firstName', '')) + ' ' + str(p.get('lastName', ''))).strip()
     return name or c.get('candidateId', '')
 
-def _pair_result(a, b, score, forbidden, names=None):
+def _pair_result(a, b, score, forbidden, names=None, community_priority=False):
     return {
         'candidate1Id': a['candidateId'], 'candidate1Name': _cand_name(a, names),
         'candidate2Id': b['candidateId'], 'candidate2Name': _cand_name(b, names),
         'matchPercentage': score, 'forbiddenMarriage': forbidden,
+        'communityPriority': community_priority,
     }
+
+def _community_rule_maps():
+    """Build (userId -> communityId) and (communityId -> matchingRule) maps once per request."""
+    user_comm = {u['userId']: u.get('communityId') for u in load_users()}
+    comm_rule = {}
+    for cm in load_communities():
+        rule = (cm.get('settings') or {}).get('matchingRule', 'global')
+        comm_rule[cm['id']] = rule if rule in ('community_first', 'community_only', 'global') else 'global'
+    return user_comm, comm_rule
+
+def _community_pair(a, b, user_comm, comm_rule):
+    """Apply per-community matching rules to a candidate pair.
+    Returns (allowed, priority):
+      - allowed=False -> a 'community_only' side would be paired outside its community.
+      - priority=True -> same-community pair where at least one side's community has a
+                         non-global rule (community_first/only), so it ranks ahead of
+                         cross-community pairs ("first in community, then global").
+    A candidate with no community is treated as 'global' (unrestricted).
+    """
+    a_cid = user_comm.get(a.get('userId'))
+    b_cid = user_comm.get(b.get('userId'))
+    a_rule = comm_rule.get(a_cid, 'global') if a_cid else 'global'
+    b_rule = comm_rule.get(b_cid, 'global') if b_cid else 'global'
+    same = bool(a_cid) and a_cid == b_cid
+    if a_rule == 'community_only' and not same:
+        return False, False
+    if b_rule == 'community_only' and not same:
+        return False, False
+    priority = same and (a_rule != 'global' or b_rule != 'global')
+    return True, priority
 
 @app.route('/api/match-requests', methods=['POST'])
 def create_match_request():
@@ -2795,6 +4051,7 @@ def create_match_request():
         include_forbidden = request.args.get('includeForbidden') == 'true' and payload.get('userType') == 'main_admin'
         candidates = load_candidates()
         names = _user_name_map()
+        user_comm, comm_rule = _community_rule_maps()
         results, blocked, label = [], 0, ''
 
         if mtype == 'individual':
@@ -2808,13 +4065,16 @@ def create_match_request():
             for c in candidates:
                 if c['candidateId'] == cid or not (c.get('questionnaire') or {}).get('answers'):
                     continue
+                allowed, prio = _community_pair(target, c, user_comm, comm_rule)
+                if not allowed:                 # community_only side outside its community
+                    continue
                 forbidden = are_forbidden_match(target, c)
                 if forbidden and not include_forbidden:
                     blocked += 1
                     continue
                 score = calculate_match_score(target, c)
                 if score > 0:
-                    results.append(_pair_result(target, c, score, forbidden, names))
+                    results.append(_pair_result(target, c, score, forbidden, names, prio))
         else:
             if mtype == 'group':
                 field = params.get('field') or 'city'
@@ -2841,15 +4101,20 @@ def create_match_request():
             completed = [c for c in subset if (c.get('questionnaire') or {}).get('answers')]
             for i in range(len(completed)):
                 for j in range(i + 1, len(completed)):
+                    allowed, prio = _community_pair(completed[i], completed[j], user_comm, comm_rule)
+                    if not allowed:             # community_only side outside its community
+                        continue
                     forbidden = are_forbidden_match(completed[i], completed[j])
                     if forbidden and not include_forbidden:
                         blocked += 1
                         continue
                     score = calculate_match_score(completed[i], completed[j])
                     if score > 0:
-                        results.append(_pair_result(completed[i], completed[j], score, forbidden, names))
+                        results.append(_pair_result(completed[i], completed[j], score, forbidden, names, prio))
 
-        results.sort(key=lambda x: x['matchPercentage'], reverse=True)
+        # "Community first": same-community pairs (under community_first/only) rank ahead,
+        # then by match percentage.
+        results.sort(key=lambda x: (x.get('communityPriority', False), x['matchPercentage']), reverse=True)
         results = results[:50]
 
         log = load_match_requests()
@@ -2998,7 +4263,13 @@ def approve_assignment(aid):
         a = _find_assignment(assignments, aid)
         if not a:
             return jsonify({'error': 'שיוך לא נמצא'}), 404
-        a['status'] = 'approved'; a['approvedBy'] = payload['userId']; a['updatedAt'] = datetime.now().isoformat()
+        now = datetime.now().isoformat()
+        a['status'] = 'approved'; a['approvedBy'] = payload['userId']; a['updatedAt'] = now
+        # Single owner per candidate: approving this assignment transfers ownership —
+        # any other approved assignment for the same candidate is superseded.
+        for other in assignments:
+            if other is not a and other.get('candidateId') == a['candidateId'] and other.get('status') == 'approved':
+                other['status'] = 'reassigned'; other['updatedAt'] = now
         save_assignments(assignments)
         return jsonify({'success': True, 'message': 'השיוך אושר'})
     except Exception as e:
@@ -3745,8 +5016,8 @@ def health():
 # ==================== MAIN ====================
 
 if __name__ == '__main__':
-    migrate_json_to_db()
-    initialize_default_users()
+    # migrate_json_to_db() and initialize_default_users() already ran at import
+    # time (module level), so they don't need to be repeated here.
     print("""
 ╔════════════════════════════════════════╗
 ║   🚀 מערכת שידוכים - חלק 4            ║

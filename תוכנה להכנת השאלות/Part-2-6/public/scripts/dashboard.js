@@ -13,6 +13,10 @@ class Dashboard {
             return;
         }
 
+        // Load the admin's wording overrides + dynamic profile-field schema before first render
+        if (typeof i18n !== 'undefined' && i18n.loadOverrides) await i18n.loadOverrides();
+        await this.loadProfileFields();
+
         // Sync language from the user's saved preference (first login on this device)
         if (typeof i18n !== 'undefined') {
             const user = auth.getUser();
@@ -32,6 +36,20 @@ class Dashboard {
         }
 
         const user = auth.getUser();
+        // Companions get a restricted dashboard (no candidate wizard); only a forced
+        // password change on first login.
+        if (user.userType === 'companion') {
+            this.setupUI();
+            if (user.mustChangePassword) {
+                const hb = document.getElementById('homeBtn'); if (hb) hb.style.display = 'none';
+                this.showForcePasswordChange();
+            } else {
+                this.buildNavigation();
+                this.showHomeView();
+            }
+            this.applySecurityHardening();
+            return;
+        }
         if (await this.shouldShowWizard(user)) {
             this.startWizard();
             return;
@@ -81,16 +99,16 @@ class Dashboard {
             const entries = data.entries || [];
             const rows = entries.map(e => `
                 <tr style="border-bottom:1px solid #f0f0f0;">
-                    <td style="padding:.4rem; color:#888; white-space:nowrap;">${e.at ? new Date(e.at).toLocaleString('he-IL') : ''}</td>
+                    <td style="padding:.4rem; color:#888; white-space:nowrap;">${e.at ? new Date(e.at).toLocaleString(this._locale()) : ''}</td>
                     <td style="padding:.4rem;">${this._esc(e.username || '—')}</td>
                     <td style="padding:.4rem;"><span style="font-weight:600;">${e.method}</span> ${this._esc(e.path)}</td>
                     <td style="padding:.4rem; color:${(e.status >= 200 && e.status < 300) ? '#059669' : '#dc2626'};">${e.status}</td>
                 </tr>`).join('');
             document.getElementById('auditList').innerHTML = entries.length
-                ? `<p style="color:#555;">סה"כ ${data.total} רשומות (מוצגות ${entries.length} אחרונות)</p>
+                ? `<p style="color:#555;">${this.t('audit_total_pre')}${data.total}${this.t('audit_total_mid')}${entries.length}${this.t('audit_total_suffix')}</p>
                    <table style="width:100%; border-collapse:collapse; font-size:.88rem;"><thead><tr style="text-align:right; color:#764ba2;">
-                   <th style="padding:.4rem;">זמן</th><th style="padding:.4rem;">משתמש</th><th style="padding:.4rem;">פעולה</th><th style="padding:.4rem;">סטטוס</th></tr></thead><tbody>${rows}</tbody></table>`
-                : '<p style="color:#888;">אין רשומות בלוג.</p>';
+                   <th style="padding:.4rem;">${this.t('audit_col_time')}</th><th style="padding:.4rem;">${this.t('audit_col_user')}</th><th style="padding:.4rem;">${this.t('audit_col_action')}</th><th style="padding:.4rem;">${this.t('audit_col_status')}</th></tr></thead><tbody>${rows}</tbody></table>`
+                : `<p style="color:#888;">${this.t('audit_none')}</p>`;
         } catch (e) { document.getElementById('auditList').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
 
@@ -100,12 +118,12 @@ class Dashboard {
         try { s = await (await fetch('/api/security-settings', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json(); } catch {}
         cc.innerHTML = `
             <div class="card" style="max-width:600px;">
-                <h2>🛡️ הגדרות אבטחה</h2>
-                <p style="color:#555;">הקשחות חלות על כל המשתמשים <strong>למעט מנהל מערכת ראשי</strong>. הערה: לא ניתן למנוע צילום במצלמה חיצונית; אלו הקשחות תוכנה בלבד.</p>
-                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secWm" ${s.watermark ? 'checked' : ''}> 💧 סימן-מים עם שם המשתמש על המסך</label>
-                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secCopy" ${s.disableCopy ? 'checked' : ''}> 🚫 חסימת בחירת טקסט והעתקה</label>
-                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secRc" ${s.disableRightClick ? 'checked' : ''}> 🚫 חסימת קליק ימני</label>
-                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveSecuritySettings()">💾 שמירה</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">חזרה</button></div>
+                <h2>${this.t('sec_title')}</h2>
+                <p style="color:#555;">${this.t('sec_intro')}</p>
+                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secWm" ${s.watermark ? 'checked' : ''}> ${this.t('sec_watermark')}</label>
+                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secCopy" ${s.disableCopy ? 'checked' : ''}> ${this.t('sec_disable_copy')}</label>
+                <label style="display:flex; align-items:center; gap:.5rem; margin:.6rem 0;"><input type="checkbox" id="secRc" ${s.disableRightClick ? 'checked' : ''}> ${this.t('sec_disable_rightclick')}</label>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveSecuritySettings()">${this.t('save_icon')}</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">${this.t('btn_back2')}</button></div>
                 <div id="secMsg" style="margin-top:.5rem;"></div>
             </div>`;
     }
@@ -113,8 +131,8 @@ class Dashboard {
         const body = { watermark: document.getElementById('secWm').checked, disableCopy: document.getElementById('secCopy').checked, disableRightClick: document.getElementById('secRc').checked };
         try {
             const res = await fetch('/api/security-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage('✅ הגדרות האבטחה נשמרו (חלות על משתמשים שאינם מנהל ראשי)', 'success', 'secMsg');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + this.t('sec_saved'), 'success', 'secMsg');
         } catch (e) { this.showMessage(e.message, 'error', 'secMsg'); }
     }
 
@@ -159,7 +177,7 @@ class Dashboard {
         const hb = document.getElementById('homeBtn'); if (hb) hb.style.display = 'none';
         const ud = document.getElementById('userDisplay'); if (ud) ud.innerHTML = `<div class="user-info"><span>${user.profile?.firstName || user.username}</span></div>`;
         const lb = document.getElementById('logoutBtn');
-        if (lb) { if (typeof i18n !== 'undefined') lb.textContent = i18n.t('logout'); lb.onclick = () => { if (confirm('האם אתה בטוח שברצונך להתנתק?')) auth.logout(); }; }
+        if (lb) { if (typeof i18n !== 'undefined') lb.textContent = i18n.t('logout'); lb.onclick = () => { if (confirm(this.t('logout_confirm'))) auth.logout(); }; }
         if (typeof i18n !== 'undefined') i18n.onChange = () => this.renderWizard();
 
         this.renderWizard();
@@ -168,7 +186,7 @@ class Dashboard {
     renderWizard() {
         const w = this.wizard;
         const stepId = w.steps[w.step];
-        const titles = { language: 'שפה', password: 'שינוי סיסמא', details: 'פרטים אישיים', finish: 'סיום' };
+        const titles = { language: this.t('wiz_title_language'), password: this.t('wiz_title_password'), details: this.t('cu_personal_details'), finish: this.t('wiz_title_finish') };
         let body = '';
         if (stepId === 'language') body = this.wizardLanguageStep();
         else if (stepId === 'password') body = this.wizardPasswordStep();
@@ -180,13 +198,13 @@ class Dashboard {
                 <div style="display:flex; gap:.4rem; margin-bottom:1rem;">
                     ${w.steps.map((s, i) => `<div style="flex:1; height:7px; border-radius:4px; background:${i <= w.step ? '#764ba2' : '#e5e7eb'};"></div>`).join('')}
                 </div>
-                <p style="color:#888; margin:0 0 .2rem;">מסך ${w.step + 1} מתוך ${w.steps.length}</p>
-                <h2 style="margin-top:0;">🚀 ברוך הבא! הגדרה ראשונית — ${titles[stepId]}</h2>
+                <p style="color:#888; margin:0 0 .2rem;">${this.t('wiz_step_pre')}${w.step + 1}${this.t('wiz_step_mid')}${w.steps.length}</p>
+                <h2 style="margin-top:0;">${this.t('wiz_welcome_pre')}${titles[stepId]}</h2>
                 ${body}
                 <div id="wizardMessage" style="margin-top:.6rem;"></div>
                 <div style="display:flex; justify-content:space-between; margin-top:1.3rem;">
-                    <button class="btn-secondary" onclick="dashboard.wizardBack()" ${w.step === 0 ? 'style="visibility:hidden;"' : ''}>← הקודם</button>
-                    <button class="btn-primary" onclick="dashboard.wizardNext()">${stepId === 'finish' ? '✅ סיום והתחלה' : 'הבא →'}</button>
+                    <button class="btn-secondary" onclick="dashboard.wizardBack()" ${w.step === 0 ? 'style="visibility:hidden;"' : ''}>${this.t('wiz_back')}</button>
+                    <button class="btn-primary" onclick="dashboard.wizardNext()">${stepId === 'finish' ? this.t('wiz_finish_btn') : this.t('wiz_next')}</button>
                 </div>
             </div>
         `;
@@ -198,11 +216,11 @@ class Dashboard {
         const sysBtn = (v, l) => `<button type="button" onclick="dashboard.wizardSetLang('${v}')" class="btn-secondary" style="${cur === v ? 'background:#764ba2;color:#fff;' : ''}">${l}</button>`;
         const qBtn = (v, l) => `<button type="button" onclick="dashboard.wizardSetQLang('${v}')" class="btn-secondary" style="${ql === v ? 'background:#764ba2;color:#fff;' : ''}">${l}</button>`;
         return `
-            <p>בחר את שפת המערכת ואת שפת השאלון.</p>
-            <label style="font-weight:600;">שפת המערכת</label>
+            <p>${this.t('wiz_lang_intro')}</p>
+            <label style="font-weight:600;">${this.t('wiz_sys_lang')}</label>
             <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${sysBtn('he', 'עברית')}${sysBtn('en', 'English')}${sysBtn('yi', 'אידיש')}</div>
-            <label style="font-weight:600;">שפת השאלון</label>
-            <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${qBtn('he', 'עברית')}${qBtn('en', 'אנגלית')}${qBtn('yi', 'אידיש')}</div>
+            <label style="font-weight:600;">${this.t('wiz_q_lang')}</label>
+            <div style="display:flex; gap:.5rem; margin:.4rem 0 1.2rem;">${qBtn('he', 'עברית')}${qBtn('en', 'English')}${qBtn('yi', 'אידיש')}</div>
         `;
     }
 
@@ -219,59 +237,36 @@ class Dashboard {
 
     wizardPasswordStep() {
         return `
-            <p>זוהי הכניסה הראשונה שלך. החלף את הסיסמא הראשונית (מספר הזיהוי) לסיסמא חזקה.</p>
-            <div class="form-group"><label>סיסמא נוכחית (מספר הזיהוי)</label><input type="password" id="wizOldPw"></div>
-            <div class="form-group"><label>סיסמא חדשה</label><input type="password" id="wizNewPw">
-                <small style="color:#888; display:block; margin-top:.3rem;">לפחות 8 תווים | אות גדולה + קטנה | מספר | סימן מיוחד</small></div>
-            <div class="form-group"><label>אימות סיסמא חדשה</label><input type="password" id="wizConfirmPw"></div>
+            <p>${this.t('wiz_pw_intro')}</p>
+            <div class="form-group"><label>${this.t('wiz_pw_current')}</label><input type="password" id="wizOldPw"></div>
+            <div class="form-group"><label>${this.t('wiz_pw_new')}</label><input type="password" id="wizNewPw">
+                <small style="color:#888; display:block; margin-top:.3rem;">${this.t('wiz_pw_hint')}</small></div>
+            <div class="form-group"><label>${this.t('wiz_pw_confirm')}</label><input type="password" id="wizConfirmPw"></div>
         `;
     }
 
     wizardDetailsStep() {
-        const p = this.wizard.data.profile || {};
-        const req = this.wizard.required || [];
-        const star = (k) => req.includes(k) ? ' <span style="color:#dc2626;">*</span>' : '';
-        const esc = (s) => (s || '').toString().replace(/"/g, '&quot;');
-        const txt = (k, label) => `<div class="form-group"><label>${label}${star(k)}</label><input type="text" id="wd_${k}" value="${esc(p[k])}"></div>`;
-        const sel = (k, label, opts) => `<div class="form-group"><label>${label}${star(k)}</label><select id="wd_${k}">${opts.map(o => `<option value="${o.v}" ${p[k] === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}</select></div>`;
-        const titleSel = (k, label, opts) => `<div class="form-group" style="width:7.5rem;"><label style="font-size:.85rem;">${label}</label><select id="wd_${k}" style="width:100%;"><option value="">—</option>${opts.map(o => `<option value="${esc(o)}" ${p[k] === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
-        const titlesBefore = ['הבה"ח', "הב'", 'הרב', 'הרה"ג', 'הרה"צ', 'האדמו"ר', 'הר"ר', 'מר', "גב'"];
-        const titlesAfter = ['ני"ו', 'הי"ו', 'שליט"א', 'ז"ל', 'זצ"ל'];
+        // Rendered from the dynamic profile-field schema (admin-editable).
         return `
-            <p>מלא את הפרטים האישיים שלך. שדות עם <span style="color:#dc2626;">*</span> הם חובה.</p>
-            <div style="display:flex; gap:.5rem; margin-bottom:.5rem;">
-                ${titleSel('titleBefore', 'תואר לפני השם', titlesBefore)}
-                ${titleSel('titleAfter', 'תואר אחרי השם', titlesAfter)}
-            </div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
-                ${txt('firstName', 'שם פרטי')}
-                ${txt('lastName', 'שם משפחה')}
-                ${txt('fatherName', 'שם האב')}
-                ${txt('motherName', 'שם האם')}
-                ${sel('gender', 'מין', [{ v: '', l: '—' }, { v: 'male', l: 'זכר' }, { v: 'female', l: 'נקבה' }])}
-                ${sel('maritalStatus', 'מצב אישי', [{ v: '', l: '—' }, { v: 'רווק/ה', l: 'רווק/ה' }, { v: 'גרוש/ה', l: 'גרוש/ה' }, { v: 'אלמן/ה', l: 'אלמן/ה' }, { v: 'פרוד/ה', l: 'פרוד/ה' }, { v: 'נשוי/ה', l: 'נשוי/ה' }])}
-                ${txt('cellPhone', 'פלאפון')}
-                ${txt('homePhone', 'טלפון בבית')}
-                ${txt('city', 'עיר')}
-                ${txt('occupation', 'עיסוק')}
-            </div>
+            <p>${this.t('wiz_details_intro')}</p>
+            ${this.renderProfileFieldsGrouped('wd_', this.wizard.data.profile || {})}
         `;
     }
 
     wizardFinishStep() {
         const u = auth.getUser();
         return `
-            <p style="font-size:1.05rem;">הכל מוכן, ${this.wizard.data.profile.firstName || u.username}! 🎉</p>
-            <p>סיימת את ההגדרה הראשונית. אפשר תמיד לשנות הגדרות נוספות (הרשאות, בני משפחה ועוד) מטאב <strong>הגדרות</strong>.</p>
-            <p style="color:#888; font-size:.9rem;">לחיצה על "סיום והתחלה" תכניס אותך למערכת.</p>
+            <p style="font-size:1.05rem;">${this.t('wiz_finish_pre')}${this.wizard.data.profile.firstName || u.username}${this.t('wiz_finish_post')}</p>
+            <p>${this.t('wiz_finish_body')}</p>
+            <p style="color:#888; font-size:.9rem;">${this.t('wiz_finish_note')}</p>
         `;
     }
 
     captureWizardDetails() {
-        const keys = ['titleBefore', 'titleAfter', 'firstName', 'lastName', 'fatherName', 'motherName', 'gender', 'maritalStatus', 'cellPhone', 'homePhone', 'city', 'occupation'];
+        const keys = (this.profileFields || []).map(f => f.key);
         const p = this.wizard.data.profile;
         keys.forEach(k => { const el = document.getElementById('wd_' + k); if (el) p[k] = el.value.trim(); });
-        if (p.cellPhone) p.phone = p.cellPhone;
+        if (p.cellPhone || p.homePhone) p.phone = p.cellPhone || p.homePhone;
     }
 
     wizardBack() {
@@ -297,14 +292,14 @@ class Dashboard {
             const oldPw = document.getElementById('wizOldPw').value;
             const newPw = document.getElementById('wizNewPw').value;
             const confirmPw = document.getElementById('wizConfirmPw').value;
-            if (newPw !== confirmPw) { this.showMessage('הסיסמאות אינן תואמות', 'error', 'wizardMessage'); return; }
+            if (newPw !== confirmPw) { this.showMessage(this.t('passwords_no_match'), 'error', 'wizardMessage'); return; }
             const errs = [];
-            if (newPw.length < 8) errs.push('8 תווים');
-            if (!/[a-z]/.test(newPw)) errs.push('אות קטנה');
-            if (!/[A-Z]/.test(newPw)) errs.push('אות גדולה');
-            if (!/[0-9]/.test(newPw)) errs.push('מספר');
-            if (!/[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]/.test(newPw)) errs.push('סימן מיוחד');
-            if (errs.length) { this.showMessage('הסיסמא חסרה: ' + errs.join(', '), 'error', 'wizardMessage'); return; }
+            if (newPw.length < 8) errs.push(this.t('pwerr_8chars'));
+            if (!/[a-z]/.test(newPw)) errs.push(this.t('pwerr_lower'));
+            if (!/[A-Z]/.test(newPw)) errs.push(this.t('pwerr_upper'));
+            if (!/[0-9]/.test(newPw)) errs.push(this.t('pwerr_number'));
+            if (!/[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]/.test(newPw)) errs.push(this.t('pwerr_special'));
+            if (errs.length) { this.showMessage(this.t('pw_missing_pre') + errs.join(', '), 'error', 'wizardMessage'); return; }
             try {
                 const resp = await fetch('/api/auth/change-password', {
                     method: 'POST',
@@ -312,14 +307,15 @@ class Dashboard {
                     body: JSON.stringify({ oldPassword: oldPw, newPassword: newPw })
                 });
                 const data = await resp.json();
-                if (!resp.ok) throw new Error(data.error || 'שגיאה');
+                if (!resp.ok) throw new Error(data.error || this.t('err_generic'));
                 const user = auth.getUser(); user.mustChangePassword = false; localStorage.setItem('user', JSON.stringify(user)); auth.user = user;
                 w.passwordDone = true;
             } catch (err) { this.showMessage(err.message, 'error', 'wizardMessage'); return; }
         } else if (stepId === 'details') {
             this.captureWizardDetails();
-            const missing = (w.required || []).filter(k => !w.data.profile[k]);
-            if (missing.length) { this.showMessage('יש למלא את כל שדות החובה המסומנים ב-*', 'error', 'wizardMessage'); return; }
+            const reqKeys = new Set([...(w.required || []), ...((this.profileFields || []).filter(f => f.required).map(f => f.key))]);
+            const missing = [...reqKeys].filter(k => !w.data.profile[k]);
+            if (missing.length) { this.showMessage(this.t('wiz_required_missing'), 'error', 'wizardMessage'); return; }
             try {
                 await fetch(`/api/users/${auth.getUser().userId}/profile`, {
                     method: 'PUT',
@@ -367,27 +363,27 @@ class Dashboard {
     showForcePasswordChange() {
         document.getElementById('contentContainer').innerHTML = `
             <div class="card" style="max-width: 500px; margin: 2rem auto;">
-                <h2>🔐 חובה להחליף סיסמא</h2>
+                <h2>${this.t('fpc_title')}</h2>
                 <p style="color: #555; margin-bottom: 1rem; background: #fef3c7; padding: 0.75rem; border-radius: 5px;">
-                    זוהי הכניסה הראשונה שלך למערכת. עליך להחליף את הסיסמא הראשונית לסיסמא חזקה.
+                    ${this.t('fpc_intro')}
                 </p>
                 <form id="forceChangeForm">
                     <div class="form-group">
-                        <label>סיסמא נוכחית (מספר הזיהוי)</label>
+                        <label>${this.t('wiz_pw_current')}</label>
                         <input type="password" id="fcOldPassword" required>
                     </div>
                     <div class="form-group">
-                        <label>סיסמא חדשה</label>
+                        <label>${this.t('wiz_pw_new')}</label>
                         <input type="password" id="fcNewPassword" required minlength="8">
                         <small style="color: #888; display: block; margin-top: 0.3rem;">
-                            לפחות 8 תווים | אות גדולה + קטנה באנגלית | מספר | סימן מיוחד (@, #, !, $ וכו')
+                            ${this.t('wiz_pw_hint')}
                         </small>
                     </div>
                     <div class="form-group">
-                        <label>אימות סיסמא חדשה</label>
+                        <label>${this.t('wiz_pw_confirm')}</label>
                         <input type="password" id="fcConfirmPassword" required>
                     </div>
-                    <button type="submit" class="btn-primary">🔑 החלף סיסמא</button>
+                    <button type="submit" class="btn-primary">${this.t('fpc_submit')}</button>
                 </form>
                 <div id="fcMessage"></div>
             </div>
@@ -400,18 +396,18 @@ class Dashboard {
             const confirmPw = document.getElementById('fcConfirmPassword').value;
 
             if (newPw !== confirmPw) {
-                this.showMessage('הסיסמאות אינן תואמות', 'error', 'fcMessage');
+                this.showMessage(this.t('passwords_no_match'), 'error', 'fcMessage');
                 return;
             }
 
             const pwErrors = [];
-            if (newPw.length < 8) pwErrors.push('לפחות 8 תווים');
-            if (!/[a-z]/.test(newPw)) pwErrors.push('אות קטנה באנגלית');
-            if (!/[A-Z]/.test(newPw)) pwErrors.push('אות גדולה באנגלית');
-            if (!/[0-9]/.test(newPw)) pwErrors.push('מספר');
-            if (!/[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]/.test(newPw)) pwErrors.push('סימן מיוחד');
+            if (newPw.length < 8) pwErrors.push(this.t('pwerr_8chars'));
+            if (!/[a-z]/.test(newPw)) pwErrors.push(this.t('pwerr_lower'));
+            if (!/[A-Z]/.test(newPw)) pwErrors.push(this.t('pwerr_upper'));
+            if (!/[0-9]/.test(newPw)) pwErrors.push(this.t('pwerr_number'));
+            if (!/[!@#$%^&*()_+\-=\[\]{};:\'",.<>?/\\|`~]/.test(newPw)) pwErrors.push(this.t('pwerr_special'));
             if (pwErrors.length) {
-                this.showMessage('הסיסמא חסרה: ' + pwErrors.join(', '), 'error', 'fcMessage');
+                this.showMessage(this.t('pw_missing_pre') + pwErrors.join(', '), 'error', 'fcMessage');
                 return;
             }
 
@@ -422,14 +418,14 @@ class Dashboard {
                     body: JSON.stringify({ oldPassword: oldPw, newPassword: newPw })
                 });
                 const data = await resp.json();
-                if (!resp.ok) throw new Error(data.error || 'שגיאה');
+                if (!resp.ok) throw new Error(data.error || this.t('err_generic'));
 
                 const user = auth.getUser();
                 user.mustChangePassword = false;
                 localStorage.setItem('user', JSON.stringify(user));
                 auth.user = user;
 
-                this.showMessage('סיסמא שונתה בהצלחה! מעביר לדשבורד...', 'success', 'fcMessage');
+                this.showMessage(this.t('fpc_changed'), 'success', 'fcMessage');
                 setTimeout(() => {
                     this.setupUI();
                     this.buildNavigation();
@@ -442,14 +438,30 @@ class Dashboard {
     }
 
     setupUI() {
+        this._setupNavHistory();
         // Setup logout button (translate label)
         const logoutBtn = document.getElementById('logoutBtn');
         if (typeof i18n !== 'undefined') logoutBtn.textContent = i18n.t('logout');
         logoutBtn.onclick = () => {
-            if (confirm('האם אתה בטוח שברצונך להתנתק?')) {
+            if (confirm(this.t('logout_confirm'))) {
                 auth.logout();
             }
         };
+
+        // Wording edit-mode toggle (main admin only) — click any on-screen text to fix it
+        if (auth.getUser().userType === 'main_admin') {
+            let eb = document.getElementById('wordingEditBtn');
+            if (!eb) {
+                eb = document.createElement('button');
+                eb.id = 'wordingEditBtn';
+                eb.className = 'btn-secondary';
+                eb.style.cssText = 'font-size:.8rem; margin:0 .4rem;';
+                eb.onclick = () => this.toggleWordingEdit();
+                const nav = document.querySelector('.navbar-right') || document.querySelector('.navbar');
+                if (nav) nav.insertBefore(eb, nav.firstChild);
+            }
+            eb.textContent = this.wordingEdit ? this.t('em_on') : this.t('em_toggle');
+        }
 
         // "Menu" button — returns to the on-screen tile menu (replaces the side list)
         const homeBtn = document.getElementById('homeBtn');
@@ -457,6 +469,14 @@ class Dashboard {
             if (typeof i18n !== 'undefined') homeBtn.textContent = '🏠 ' + i18n.t('menu');
             homeBtn.onclick = () => this.switchView('home');
         }
+        // "Back" button — goes back one screen at a time (the menu button still
+        // jumps straight to the home tiles). Visible only when there's history.
+        const backBtn = document.getElementById('backBtn');
+        if (backBtn) {
+            backBtn.textContent = '↩️ ' + this.t('btn_back');
+            backBtn.onclick = () => this.goBack();
+        }
+        this._updateNavButtons();
 
         // Display user info
         const user = auth.getUser();
@@ -469,6 +489,62 @@ class Dashboard {
         `;
     }
 
+    // ===== Back-navigation history =====
+    // Wraps every full-screen render method so that moving to a new screen pushes
+    // the previous one onto a stack. "↩️ חזור" pops one screen; "🏠 תפריט" jumps
+    // straight to the home tiles (and clears the trail). Fragment loaders that
+    // render into a sub-element (not the main content area) are excluded.
+    _setupNavHistory() {
+        if (this._navWrapped) return;
+        this._navWrapped = true;
+        this._history = [];
+        this._current = null;
+        this._navRecording = true;
+        const DENY = new Set([
+            'showMessage', 'showForcePasswordChange',
+            'showAllCandidates', 'showCandidatesByStatus', 'filterByStatus',
+        ]);
+        const proto = Object.getPrototypeOf(this);
+        Object.getOwnPropertyNames(proto)
+            .filter(n => n.startsWith('show') && !DENY.has(n) && typeof proto[n] === 'function')
+            .forEach(name => {
+                const orig = proto[name].bind(this);
+                this[name] = (...args) => {
+                    if (this._navRecording) {
+                        if (name === 'showHomeView') {
+                            this._history = [];               // the menu is the root
+                            this._current = { name, fn: orig, args };
+                        } else {
+                            const same = this._current && this._current.name === name &&
+                                JSON.stringify(this._current.args) === JSON.stringify(args);
+                            if (!same) {
+                                if (this._current) this._history.push(this._current);
+                                this._current = { name, fn: orig, args };
+                            }
+                        }
+                    }
+                    const out = orig(...args);
+                    this._updateNavButtons();
+                    return out;
+                };
+            });
+    }
+
+    goBack() {
+        if (!this._history || this._history.length === 0) { this.switchView('home'); return; }
+        const prev = this._history.pop();
+        this._current = prev;
+        const wasRecording = this._navRecording;
+        this._navRecording = false;
+        try { prev.fn(...prev.args); }
+        finally { this._navRecording = wasRecording; this._updateNavButtons(); }
+    }
+
+    _updateNavButtons() {
+        const b = document.getElementById('backBtn');
+        if (b) b.style.display = (this._history && this._history.length > 0) ? '' : 'none';
+    }
+
     // Single declarative source of truth for what each user can reach.
     // Drives BOTH the side menu and the personalised home dashboard, so a
     // user only ever sees what they actually have access to (nothing else).
@@ -476,6 +552,36 @@ class Dashboard {
         const user = auth.getUser();
         const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
         const isMain = user.userType === 'main_admin';
+
+        // A companion (sub-account) gets a tightly restricted menu — they manage the
+        // candidate's offers and recommendations and fill the financial questionnaire,
+        // but never the matchmaking questionnaire or profile.
+        if (user.userType === 'companion') {
+            return [
+                { id: 'home',            icon: '🏠', label: T('nav_home') },
+                { id: 'offers',          icon: '💌', label: T('nav_offers') },
+                { id: 'recommendations', icon: '💬', label: T('nav_recommendations') },
+                { id: 'financial',       icon: '💰', label: T('nav_financial') },
+                { id: 'change-password', icon: '🔐', label: T('nav_change_password') },
+            ];
+        }
+
+        // A candidate gets a dedicated, ordered self-service menu (no duplicates).
+        // This is the screen they land on after the first-login wizard, and
+        // immediately on every later login.
+        if (user.userType === 'candidate') {
+            return [
+                { id: 'home',             icon: '🏠', label: T('nav_home') },
+                { id: 'profile',          icon: '🪪', label: T('desk_my_profile') },       // 1 הפרופיל שלי
+                { id: 'change-password',  icon: '🔐', label: T('nav_change_password') },   // 2 שינוי סיסמא
+                { id: 'questionnaire',    icon: '📝', label: T('nav_questionnaire') },      // 3 שאלון שלי
+                { id: 'offers',           icon: '💌', label: T('nav_offers') },            // 4 הצעות
+                { id: 'recommendations',  icon: '💬', label: T('nav_recommendations') },    // 5 המלצות
+                { id: 'profile-settings', icon: '⚙️', label: T('nav_profile_settings') },  // 6 הגדרות פרופיל
+                { id: 'contact',          icon: '✉️', label: T('nav_contact') },           // 7 צור קשר
+                { id: 'relatives',        icon: '👪', label: T('nav_relatives') },          // 8 קרובי משפחה
+            ];
+        }
 
         const ALL = [
             { id: 'home',            icon: '🏠', label: T('nav_home'),            always: true },
@@ -487,6 +593,7 @@ class Dashboard {
             { id: 'questionnaire-flow', icon: '🔀', label: T('nav_questionnaire_flow'), perms: ['edit_questionnaire_flow'] },
             { id: 'candidates',      icon: '👫', label: T('nav_candidates'),      perms: ['add_candidate', 'view_public_profile', 'view_private_profile'] },
             { id: 'matches',         icon: '💑', label: T('nav_matches'),         perms: ['request_group_match', 'request_private_match', 'send_offers'] },
+            { id: 'offers-mgr',      icon: '💌', label: T('off_mgr_title'),       perms: ['send_offers'] },
             { id: 'recommendations', icon: '💬', label: T('nav_recommendations'), perms: ['add_recommendation', 'search_recommendations', 'approve_recommendation'] },
             { id: 'matchmaker-desk', icon: '🧑‍💼', label: T('nav_matchmaker_desk'), perms: ['access_matchmaker_desk'] },
             { id: 'candidate-desk',  icon: '🪑', label: T('nav_candidate_desk'),  userTypes: ['candidate', 'recommender', 'parent'] },
@@ -497,9 +604,10 @@ class Dashboard {
             { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
             { id: 'audit-log',       icon: '📋', label: T('nav_audit_log'),       perms: ['view_audit_log'] },
             { id: 'statistics',      icon: '📊', label: T('nav_statistics'),      mainAdminOnly: true },
+            { id: 'ui-text',         icon: '✏️', label: T('nav_ui_text'),        mainAdminOnly: true },
+            { id: 'field-manager',   icon: '🧩', label: T('nav_field_manager'),  mainAdminOnly: true },
             { id: 'settings',        icon: '⚙️', label: T('nav_settings'),        mainAdminOnly: true },
             // candidate self-service
-            { id: 'my-profile',      icon: '🪪', label: T('nav_my_profile'),      userTypes: ['candidate'] },
             { id: 'questionnaire',   icon: '📝', label: T('nav_questionnaire'),   userTypes: ['candidate'] },
             { id: 'offers',          icon: '💌', label: T('nav_offers'),          userTypes: ['candidate'] },
         ];
@@ -579,6 +687,12 @@ class Dashboard {
             case 'statistics':
                 this.showStatisticsView();
                 break;
+            case 'ui-text':
+                this.showUiTextManager();
+                break;
+            case 'field-manager':
+                this.showFieldManager();
+                break;
             case 'settings':
                 this.showSettingsView();
                 break;
@@ -609,17 +723,29 @@ class Dashboard {
             case 'communities':
                 this.showCommunitiesView();
                 break;
-            case 'my-profile':
-                this.showMyCandidateProfile();
-                break;
             case 'questionnaire':
                 this.showQuestionnaireLink();
                 break;
             case 'offers':
                 this.showOffersView();
                 break;
+            case 'offers-mgr':
+                this.showOfferManager();
+                break;
+            case 'financial':
+                this.showFinancialQuestionnaire();
+                break;
+            case 'profile-settings':
+                this.showProfileSettings();
+                break;
+            case 'contact':
+                this.showContactView();
+                break;
+            case 'relatives':
+                this.showMyRelatives();
+                break;
             default:
-                contentContainer.innerHTML = '<p>תצוגה זו עדיין לא פותחה</p>';
+                contentContainer.innerHTML = `<p>${this.t('view_not_developed')}</p>`;
         }
     }
 
@@ -658,31 +784,54 @@ class Dashboard {
         `;
     }
 
+    _pfDisplayValue(f, value) {
+        if (value === '' || value == null) return '—';
+        if (f.type === 'select') {
+            const opt = (f.options || []).find(o => ((o && typeof o === 'object') ? o.value : o) === value);
+            if (opt && typeof opt === 'object') return opt.labelKey ? this.t(opt.labelKey) : (opt.label || opt.value);
+        }
+        return value;
+    }
+    renderProfileFieldsReadonly(profile) {
+        return this._groupedFields().map(({ group, fields }) => `
+            <h3 style="margin:1.2rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">${this._esc(this._pfGroupLabel(group))}</h3>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
+                ${fields.map(f => `<div style="background:#f9fafb; padding:.45rem .7rem; border-radius:6px;"><div style="font-size:.78rem; color:#888;">${this._esc(this._pfLabel(f))}</div><div${f.type === 'tel' ? ' style="direction:ltr; text-align:right;"' : ''}>${this._esc(this._pfDisplayValue(f, (profile || {})[f.key] || ''))}</div></div>`).join('')}
+            </div>`).join('');
+    }
+
     showProfileView() {
-        const contentContainer = document.getElementById('contentContainer');
+        const cc = document.getElementById('contentContainer');
         const user = auth.getUser();
 
-        contentContainer.innerHTML = `
+        // Default: a read-only display of the profile, with an "update data" button.
+        if (!this._profileEditMode) {
+            cc.innerHTML = `
+                <div class="card">
+                    <h2>${this.t('profile_title')}</h2>
+                    <div style="background:#f9fafb; padding:.45rem .7rem; border-radius:6px; margin-bottom:.3rem;">
+                        <div style="font-size:.78rem; color:#888;">${this.t('email')}</div>
+                        <div style="direction:ltr; text-align:right;">${this._esc(user.email) || '—'}</div>
+                    </div>
+                    ${this.renderProfileFieldsReadonly(user.profile || {})}
+                    <button class="btn-primary" style="margin-top:1.2rem;" onclick="dashboard._profileEditMode=true; dashboard.showProfileView();">${this.t('pf_update_btn')}</button>
+                    <div id="profileMessage" style="margin-top:.5rem;"></div>
+                </div>`;
+            return;
+        }
+
+        // Edit mode: the same fields as editable inputs.
+        cc.innerHTML = `
             <div class="card">
                 <h2>${this.t('profile_title')}</h2>
                 <form id="profileForm">
                     <div class="form-group">
-                        <label>${this.t('first_name')}</label>
-                        <input type="text" id="editFirstName" value="${user.profile?.firstName || ''}" required>
-                    </div>
-                    <div class="form-group">
-                        <label>${this.t('last_name')}</label>
-                        <input type="text" id="editLastName" value="${user.profile?.lastName || ''}" required>
-                    </div>
-                    <div class="form-group">
-                        <label>${this.t('phone')}</label>
-                        <input type="text" id="editPhone" value="${user.profile?.phone || ''}" placeholder="050-1234567" required style="width: 100%; padding: 0.75rem; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 1rem; direction: ltr;">
-                    </div>
-                    <div class="form-group">
                         <label>${this.t('email')}</label>
-                        <input type="email" id="editEmail" value="${user.email || ''}" required>
+                        <input type="email" id="editEmail" value="${this._esc(user.email).replace(/"/g, '&quot;')}" required>
                     </div>
-                    <button type="submit" class="btn-primary">${this.t('save_changes')}</button>
+                    ${this.renderProfileFieldsGrouped('ep_', user.profile || {})}
+                    <button type="submit" class="btn-primary" style="margin-top:1rem;">${this.t('save_changes')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard._profileEditMode=false; dashboard.showProfileView();">${this.t('btn_cancel')}</button>
                 </form>
                 <div id="profileMessage"></div>
             </div>
@@ -691,33 +840,28 @@ class Dashboard {
         document.getElementById('profileForm').addEventListener('submit', async (e) => {
             e.preventDefault();
 
+            const val = (id) => (document.getElementById(id)?.value || '').trim();
+            const profile = {};
+            (this.profileFields || []).forEach(f => { profile[f.key] = val('ep_' + f.key); });
+            profile.phone = profile.cellPhone || profile.homePhone;   // keep a primary phone in sync
+            const email = val('editEmail');
+
             try {
                 const response = await fetch(`/api/users/${user.userId}/profile`, {
                     method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${auth.getToken()}`
-                    },
-                    body: JSON.stringify({
-                        firstName: document.getElementById('editFirstName').value,
-                        lastName: document.getElementById('editLastName').value,
-                        phone: document.getElementById('editPhone').value,
-                        email: document.getElementById('editEmail').value
-                    })
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                    body: JSON.stringify({ email, profile })
                 });
-
                 const data = await response.json();
+                if (!response.ok) throw new Error(data.error || this.t('profile_update_error'));
 
-                if (!response.ok) {
-                    throw new Error(data.error || this.t('profile_update_error'));
-                }
-
-                this.showMessage(this.t('profile_updated'), 'success', 'profileMessage');
-
-                // Update local user data
+                // Update local user data, return to the read-only view
                 auth.user.profile = data.profile;
-                auth.user.email = document.getElementById('editEmail').value;
+                auth.user.email = email;
                 localStorage.setItem('user', JSON.stringify(auth.user));
+                this._profileEditMode = false;
+                this.showProfileView();
+                this.showMessage(this.t('profile_updated'), 'success', 'profileMessage');
             } catch (error) {
                 this.showMessage(error.message || this.t('profile_update_error'), 'error', 'profileMessage');
             }
@@ -787,14 +931,14 @@ class Dashboard {
         const contentContainer = document.getElementById('contentContainer');
         contentContainer.innerHTML = `
             <div class="card">
-                <h2>👥 ניהול משתמשים</h2>
+                <h2>${this.t('nav_users')}</h2>
                 <div style="margin-bottom: 1.5rem;">
-                    <button class="btn-primary" onclick="dashboard.showCreateUserForm()" style="margin-left: 0.5rem;">+ יצירת משתמש חדש</button>
-                    <button class="btn-primary" onclick="dashboard.showUserManagement()">⚙️ ניהול משתמשים</button>
+                    <button class="btn-primary" onclick="dashboard.showCreateUserForm()" style="margin-left: 0.5rem;">${this.t('cu_title')}</button>
+                    <button class="btn-primary" onclick="dashboard.showUserManagement()">${this.t('um_manage_btn')}</button>
                 </div>
 
                 <div id="usersContainer" style="margin-top: 1.5rem;">
-                    <p>📋 טעינת רשימת משתמשים...</p>
+                    <p>${this.t('users_loading')}</p>
                 </div>
             </div>
         `;
@@ -811,14 +955,14 @@ class Dashboard {
             });
 
             if (!response.ok) {
-                throw new Error('שגיאה בטעינת משתמשים');
+                throw new Error(this.t('err_load'));
             }
 
             const users = await response.json();
             const container = document.getElementById('usersContainer');
 
             if (!users.length) {
-                container.innerHTML = '<p>אין משתמשים בעדיין</p>';
+                container.innerHTML = `<p>${this.t('users_none')}</p>`;
                 return;
             }
 
@@ -826,10 +970,10 @@ class Dashboard {
                 <table class="users-table">
                     <thead>
                         <tr>
-                            <th>שם משתמש</th>
-                            <th>דוא"ל</th>
-                            <th>תפקיד</th>
-                            <th>סטטוס</th>
+                            <th>${this.t('username')}</th>
+                            <th>${this.t('email')}</th>
+                            <th>${this.t('role')}</th>
+                            <th>${this.t('status_word')}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -838,7 +982,7 @@ class Dashboard {
                                 <td>${u.username}</td>
                                 <td>${u.email}</td>
                                 <td>${this.getUserTypeLabel(u.userType)}</td>
-                                <td>${u.status === 'active' ? '✅ פעיל' : '⏸️ לא פעיל'}</td>
+                                <td>${u.status === 'active' ? this.t('status_active') : this.t('status_inactive')}</td>
                             </tr>
                         `).join('')}
                     </tbody>
@@ -848,7 +992,7 @@ class Dashboard {
             container.innerHTML = table;
         } catch (error) {
             console.error('Load users failed:', error);
-            document.getElementById('usersContainer').innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+            document.getElementById('usersContainer').innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
         }
     }
 
@@ -856,14 +1000,14 @@ class Dashboard {
         const contentContainer = document.getElementById('contentContainer');
         contentContainer.innerHTML = `
             <div class="card">
-                <h2>⚙️ ניהול משתמשים לפי דרגות</h2>
+                <h2>${this.t('um_by_role_title')}</h2>
                 <div style="margin-bottom: 1.5rem;">
-                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('main_admin')" style="margin-left: 0.5rem;">🔴 מנהלים ראשיים</button>
-                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('admin')">🟠 מנהלים</button>
-                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('matchmaker')">🟡 שדכנים</button>
-                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('candidate')">🟢 מועמדים</button>
-                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('medical_matchmaker')" style="margin-left: 0.5rem;">🏥 שדכנים רפואיים</button>
-                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('medical_expert')" style="margin-left: 0.5rem;">⚕️ מומחים רפואיים</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('main_admin')" style="margin-left: 0.5rem;">${this.t('um_f_main_admin')}</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('admin')">${this.t('um_f_admin')}</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('matchmaker')">${this.t('um_f_matchmaker')}</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('candidate')">${this.t('um_f_candidate')}</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('medical_matchmaker')" style="margin-left: 0.5rem;">${this.t('um_f_medical_matchmaker')}</button>
+                    <button class="btn-primary" onclick="dashboard.filterUsersByRole('medical_expert')" style="margin-left: 0.5rem;">${this.t('um_f_medical_expert')}</button>
                 </div>
                 <div id="roleFilterResults"></div>
             </div>
@@ -872,7 +1016,7 @@ class Dashboard {
 
     async filterUsersByRole(role) {
         const resultsContainer = document.getElementById('roleFilterResults');
-        resultsContainer.innerHTML = '<p>📋 טוען...</p>';
+        resultsContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch('/api/users', {
@@ -881,13 +1025,13 @@ class Dashboard {
                 }
             });
 
-            if (!response.ok) throw new Error('שגיאה');
+            if (!response.ok) throw new Error(this.t('err_generic'));
 
             const allUsers = await response.json();
             const filtered = allUsers.filter(u => u.userType === role);
 
             if (!filtered.length) {
-                resultsContainer.innerHTML = `<p>אין משתמשים עם דרגה: ${this.getUserTypeLabel(role)}</p>`;
+                resultsContainer.innerHTML = `<p>${this.t('um_no_users_role_pre')}${this.getUserTypeLabel(role)}</p>`;
                 return;
             }
 
@@ -896,10 +1040,10 @@ class Dashboard {
                 <table class="users-table" style="width: 100%; margin-top: 1rem;">
                     <thead>
                         <tr>
-                            <th>שם משתמש</th>
-                            <th>דוא"ל</th>
-                            <th>סטטוס</th>
-                            <th>פעולות</th>
+                            <th>${this.t('username')}</th>
+                            <th>${this.t('email')}</th>
+                            <th>${this.t('status_word')}</th>
+                            <th>${this.t('actions_word')}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -911,7 +1055,7 @@ class Dashboard {
                         <td>${u.username}</td>
                         <td>${u.email}</td>
                         <td>${u.status === 'active' ? '✅' : '⏸️'}</td>
-                        <td><button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem;" onclick="dashboard.showUserDetails('${u.userId}')">עריכה</button></td>
+                        <td><button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem;" onclick="dashboard.showUserDetails('${u.userId}')">${this.t('btn_edit')}</button></td>
                     </tr>
                 `;
             });
@@ -929,7 +1073,7 @@ class Dashboard {
 
     async showUserDetails(userId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch(`/api/users/${userId}`, {
@@ -938,25 +1082,29 @@ class Dashboard {
                 }
             });
 
-            if (!response.ok) throw new Error('משתמש לא נמצא');
+            if (!response.ok) throw new Error(this.t('user_not_found'));
 
             const user = await response.json();
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>👤 פרטי משתמש</h2>
+                    <h2>${this.t('ud_title')}</h2>
                     <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
-                        <p><strong>שם משתמש:</strong> ${user.username}</p>
-                        <p><strong>דוא"ל:</strong> ${user.email}</p>
-                        <p><strong>תפקיד:</strong> ${this.getUserTypeLabel(user.userType)}</p>
-                        <p><strong>סטטוס:</strong> ${user.status === 'active' ? '✅ פעיל' : '⏸️ לא פעיל'}</p>
-                        <p><strong>שם פרטי:</strong> ${user.profile?.firstName || '-'}</p>
-                        <p><strong>שם משפחה:</strong> ${user.profile?.lastName || '-'}</p>
-                        <p><strong>טלפון:</strong> ${user.profile?.phone || '-'}</p>
+                        <p><strong>${this.t('username')}:</strong> ${user.username}</p>
+                        <p><strong>${this.t('email')}:</strong> ${user.email}</p>
+                        <p><strong>${this.t('role')}:</strong> ${this.getUserTypeLabel(user.userType)}</p>
+                        <p><strong>${this.t('status_word')}:</strong> ${user.status === 'active' ? this.t('status_active') : this.t('status_inactive')}</p>
+                        <p><strong>${this.t('pf_firstName')}:</strong> ${user.profile?.firstName || '-'}</p>
+                        <p><strong>${this.t('pf_lastName')}:</strong> ${user.profile?.lastName || '-'}</p>
+                        <p><strong>${this.t('phone')}:</strong> ${user.profile?.phone || '-'}</p>
                     </div>
-                    <button class="btn-primary" onclick="dashboard.showEditUserForm('${userId}')" style="margin-left: 0.5rem;">✏️ עריכת פרטים</button>
-                    ${auth.hasPermission('edit_user_info') ? `<button class="btn-primary" onclick="dashboard.showPermissionsForm('${userId}')" style="margin-left: 0.5rem; background: #764ba2;">🔑 ניהול הרשאות</button>` : ''}
-                    <button class="btn-secondary" onclick="dashboard.showUsersView()">חזור</button>
+                    <button class="btn-primary" onclick="dashboard.showEditUserForm('${userId}')" style="margin-left: 0.5rem;">${this.t('ud_edit_details')}</button>
+                    ${auth.hasPermission('edit_user_info') ? `<button class="btn-primary" onclick="dashboard.showPermissionsForm('${userId}')" style="margin-left: 0.5rem; background: #764ba2;">${this.t('nav_permissions')}</button>` : ''}
+                    ${(auth.hasPermission('create_user') && user.userId !== auth.getUser().userId) ? `
+                        <button class="btn-secondary" onclick="dashboard.toggleUserStatus('${userId}','${user.status}')" style="margin-left: 0.5rem; background:#f59e0b; color:#fff;">${user.status === 'inactive' ? this.t('ud_activate') : this.t('ud_deactivate')}</button>
+                        <button class="btn-secondary" onclick="dashboard.deleteUserAccount('${userId}','${(user.username || '').replace(/'/g, '')}')" style="margin-left: 0.5rem; background:#dc2626; color:#fff;">${this.t('ud_delete')}</button>
+                    ` : ''}
+                    <button class="btn-secondary" onclick="dashboard.showUsersView()">${this.t('btn_back')}</button>
                 </div>
             `;
         } catch (error) {
@@ -964,9 +1112,30 @@ class Dashboard {
         }
     }
 
+    async toggleUserStatus(userId, currentStatus) {
+        const next = currentStatus === 'inactive' ? 'active' : 'inactive';
+        if (next === 'inactive' && !confirm(this.t('ud_deactivate_confirm'))) return;
+        try {
+            const r = await fetch(`/api/users/${userId}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ status: next }) });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showUserDetails(userId);
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    async deleteUserAccount(userId, username) {
+        if (!confirm(this.t('ud_delete_confirm_pre') + (username || '') + this.t('ud_delete_confirm_suf'))) return;
+        try {
+            const r = await fetch(`/api/users/${userId}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showUsersView();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
     async showEditUserForm(userId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch(`/api/users/${userId}`, {
@@ -975,32 +1144,32 @@ class Dashboard {
                 }
             });
 
-            if (!response.ok) throw new Error('משתמש לא נמצא');
+            if (!response.ok) throw new Error(this.t('user_not_found'));
 
             const user = await response.json();
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>✏️ עריכת פרטי משתמש</h2>
+                    <h2>${this.t('eu_title')}</h2>
                     <form id="editUserForm">
                         <div class="form-group">
-                            <label>שם פרטי</label>
+                            <label>${this.t('pf_firstName')}</label>
                             <input type="text" id="editFirstName" value="${user.profile?.firstName || ''}" required>
                         </div>
                         <div class="form-group">
-                            <label>שם משפחה</label>
+                            <label>${this.t('pf_lastName')}</label>
                             <input type="text" id="editLastName" value="${user.profile?.lastName || ''}" required>
                         </div>
                         <div class="form-group">
-                            <label>טלפון</label>
+                            <label>${this.t('phone')}</label>
                             <input type="text" id="editPhone" value="${user.profile?.phone || ''}" placeholder="050-1234567" required>
                         </div>
                         <div class="form-group">
-                            <label>דוא"ל</label>
+                            <label>${this.t('email')}</label>
                             <input type="email" id="editEmail" value="${user.email || ''}" required>
                         </div>
-                        <button type="submit" class="btn-primary">💾 שמור שינויים</button>
-                        <button type="button" class="btn-secondary" onclick="dashboard.showUserDetails('${userId}')">ביטול</button>
+                        <button type="submit" class="btn-primary">${this.t('save_changes')}</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showUserDetails('${userId}')">${this.t('btn_cancel')}</button>
                     </form>
                     <div id="editUserMessage"></div>
                 </div>
@@ -1024,9 +1193,9 @@ class Dashboard {
                         })
                     });
 
-                    if (!updateResponse.ok) throw new Error('שגיאה בעדכון');
+                    if (!updateResponse.ok) throw new Error(this.t('err_update'));
 
-                    this.showMessage('פרטים עודכנו בהצלחה!', 'success', 'editUserMessage');
+                    this.showMessage(this.t('eu_saved'), 'success', 'editUserMessage');
                     setTimeout(() => this.showUserDetails(userId), 1500);
                 } catch (error) {
                     this.showMessage(error.message, 'error', 'editUserMessage');
@@ -1039,15 +1208,15 @@ class Dashboard {
 
     async showPermissionsForm(userId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const [catRes, response] = await Promise.all([
                 fetch('/api/permissions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } }),
                 fetch(`/api/users/${userId}`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })
             ]);
-            if (!catRes.ok) throw new Error('שגיאה בטעינת קטלוג ההרשאות');
-            if (!response.ok) throw new Error('משתמש לא נמצא');
+            if (!catRes.ok) throw new Error(this.t('err_load'));
+            if (!response.ok) throw new Error(this.t('user_not_found'));
             const catData = await catRes.json();
             const ALL_PERMISSIONS = catData.permissions || [];
             const categories = catData.categories || {};
@@ -1071,18 +1240,18 @@ class Dashboard {
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>🔑 ניהול הרשאות — ${user.username}</h2>
-                    <p style="color: #555; margin-bottom: 1rem;">תפקיד: <strong>${this.getUserTypeLabel(user.userType)}</strong></p>
+                    <h2>${this.t('nav_permissions')} — ${user.username}</h2>
+                    <p style="color: #555; margin-bottom: 1rem;">${this.t('role')}: <strong>${this.getUserTypeLabel(user.userType)}</strong></p>
                     <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
-                        <button type="button" class="btn-secondary" onclick="dashboard.toggleAllPermissions(true)" style="font-size:0.85rem; padding:0.4rem 0.8rem;">✅ בחר הכל</button>
-                        <button type="button" class="btn-secondary" onclick="dashboard.toggleAllPermissions(false)" style="font-size:0.85rem; padding:0.4rem 0.8rem;">❌ נקה הכל</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.toggleAllPermissions(true)" style="font-size:0.85rem; padding:0.4rem 0.8rem;">${this.t('perm_select_all')}</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.toggleAllPermissions(false)" style="font-size:0.85rem; padding:0.4rem 0.8rem;">${this.t('perm_clear_all')}</button>
                     </div>
                     <form id="permissionsForm">
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 2rem; background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
                             ${checkboxes}
                         </div>
-                        <button type="submit" class="btn-primary">💾 שמור הרשאות</button>
-                        <button type="button" class="btn-secondary" onclick="dashboard.showUserDetails('${userId}')">ביטול</button>
+                        <button type="submit" class="btn-primary">${this.t('perm_save')}</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showUserDetails('${userId}')">${this.t('btn_cancel')}</button>
                     </form>
                     <div id="permissionsMessage"></div>
                 </div>
@@ -1102,9 +1271,9 @@ class Dashboard {
                     });
                     if (!saveResponse.ok) {
                         const err = await saveResponse.json();
-                        throw new Error(err.error || 'שגיאה בשמירה');
+                        throw new Error(err.error || this.t('err_save'));
                     }
-                    this.showMessage(`הרשאות עודכנו בהצלחה! (${checked.length} הרשאות)`, 'success', 'permissionsMessage');
+                    this.showMessage(`${this.t('perm_updated_pre')}${checked.length}${this.t('perm_updated_post')}`, 'success', 'permissionsMessage');
                     setTimeout(() => this.showUserDetails(userId), 1500);
                 } catch (error) {
                     this.showMessage(error.message, 'error', 'permissionsMessage');
@@ -1126,7 +1295,7 @@ class Dashboard {
         contentContainer.innerHTML = `<p>📋 ${T('loading')}</p>`;
         try {
             const res = await fetch('/api/permissions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
-            if (!res.ok) throw new Error('שגיאה בטעינת ההרשאות');
+            if (!res.ok) throw new Error(this.t('err_load'));
             const { permissions, categories } = await res.json();
             this._permCache = permissions;
 
@@ -1143,9 +1312,9 @@ class Dashboard {
                         <div style="display:flex; align-items:center; gap:0.6rem; padding:0.4rem 0.6rem; background:#f9fafb; border-radius:5px;">
                             <span style="flex:1;">${p.label} <small style="color:#888;">(${p.key})</small></span>
                             ${p.protected
-                                ? '<span title="הרשאת מערכת מוגנת" style="font-size:0.8rem; color:#999;">🔒 מוגן</span>'
-                                : `<button class="btn-secondary" style="font-size:0.8rem; padding:0.25rem 0.6rem;" onclick="dashboard.editPermission('${p.key}')">✏️ עריכה</button>
-                                   <button class="btn-secondary" style="font-size:0.8rem; padding:0.25rem 0.6rem; background:#dc2626; color:#fff;" onclick="dashboard.deletePermission('${p.key}')">🗑️ מחיקה</button>`}
+                                ? `<span title="${this.t('perm_protected_title')}" style="font-size:0.8rem; color:#999;">${this.t('perm_protected')}</span>`
+                                : `<button class="btn-secondary" style="font-size:0.8rem; padding:0.25rem 0.6rem;" onclick="dashboard.editPermission('${p.key}')">✏️ ${this.t('btn_edit')}</button>
+                                   <button class="btn-secondary" style="font-size:0.8rem; padding:0.25rem 0.6rem; background:#dc2626; color:#fff;" onclick="dashboard.deletePermission('${p.key}')">🗑️ ${this.t('btn_delete')}</button>`}
                         </div>
                     `).join('')}
                 </div>
@@ -1154,14 +1323,14 @@ class Dashboard {
             contentContainer.innerHTML = `
                 <div class="card">
                     <h2>${T('nav_permissions')}</h2>
-                    <p style="color:#555;">סה"כ ${permissions.length} הרשאות. הרשאות מסומנות 🔒 משמשות את הקוד ולא ניתנות למחיקה. שאר ההרשאות ניתנות לעריכה/מחיקה, ותוכל להוסיף חדשות.</p>
+                    <p style="color:#555;">${T('perm_intro_pre')}${permissions.length}${T('perm_intro_post')}</p>
                     <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:6px; margin:1rem 0;">
-                        <h3 style="margin-top:0;">➕ הוספת הרשאה חדשה</h3>
+                        <h3 style="margin-top:0;">${T('perm_add_title')}</h3>
                         <div style="display:grid; grid-template-columns: 1fr 1fr 1fr auto; gap:0.5rem; align-items:end;">
-                            <div><label style="font-size:0.85rem;">מפתח (אנגלית קטנה)</label><input id="newPermKey" placeholder="לדוגמא: export_to_pdf" style="width:100%;"></div>
-                            <div><label style="font-size:0.85rem;">תווית (תיאור)</label><input id="newPermLabel" placeholder="תיאור ההרשאה" style="width:100%;"></div>
-                            <div><label style="font-size:0.85rem;">קטגוריה</label><select id="newPermCategory" style="width:100%;">${catOptions}</select></div>
-                            <button class="btn-primary" onclick="dashboard.addPermission()">הוסף</button>
+                            <div><label style="font-size:0.85rem;">${T('perm_key_label')}</label><input id="newPermKey" placeholder="${T('perm_key_ph')}" style="width:100%;"></div>
+                            <div><label style="font-size:0.85rem;">${T('perm_label_label')}</label><input id="newPermLabel" placeholder="${T('perm_label_ph')}" style="width:100%;"></div>
+                            <div><label style="font-size:0.85rem;">${T('perm_category')}</label><select id="newPermCategory" style="width:100%;">${catOptions}</select></div>
+                            <button class="btn-primary" onclick="dashboard.addPermission()">${T('btn_add')}</button>
                         </div>
                         <div id="permManagerMessage" style="margin-top:0.5rem;"></div>
                     </div>
@@ -1177,7 +1346,7 @@ class Dashboard {
         const key = document.getElementById('newPermKey').value.trim();
         const label = document.getElementById('newPermLabel').value.trim();
         const category = document.getElementById('newPermCategory').value;
-        if (!key || !label) { this.showMessage('חובה למלא מפתח ותווית', 'error', 'permManagerMessage'); return; }
+        if (!key || !label) { this.showMessage(this.t('perm_fields_required'), 'error', 'permManagerMessage'); return; }
         try {
             const res = await fetch('/api/permissions', {
                 method: 'POST',
@@ -1185,8 +1354,8 @@ class Dashboard {
                 body: JSON.stringify({ key, label, category })
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה בהוספה');
-            this.showMessage('✅ הרשאה נוספה בהצלחה', 'success', 'permManagerMessage');
+            if (!res.ok) throw new Error(data.error || this.t('err_add'));
+            this.showMessage('✅ ' + this.t('perm_added'), 'success', 'permManagerMessage');
             setTimeout(() => this.showPermissionsManager(), 800);
         } catch (e) {
             this.showMessage(e.message, 'error', 'permManagerMessage');
@@ -1195,7 +1364,7 @@ class Dashboard {
 
     async editPermission(key) {
         const perm = (this._permCache || []).find(p => p.key === key);
-        const label = prompt('תווית חדשה להרשאה:', perm ? perm.label : '');
+        const label = prompt(this.t('perm_edit_prompt'), perm ? perm.label : '');
         if (label === null || !label.trim()) return;
         try {
             const res = await fetch(`/api/permissions/${key}`, {
@@ -1204,7 +1373,7 @@ class Dashboard {
                 body: JSON.stringify({ label: label.trim() })
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה בעדכון');
+            if (!res.ok) throw new Error(data.error || this.t('err_update'));
             this.showPermissionsManager();
         } catch (e) {
             alert('❌ ' + e.message);
@@ -1212,14 +1381,14 @@ class Dashboard {
     }
 
     async deletePermission(key) {
-        if (!confirm(`למחוק את ההרשאה "${key}"? היא תוסר גם מכל המשתמשים שמשויכים אליה.`)) return;
+        if (!confirm(this.t('perm_delete_pre') + `"${key}"` + this.t('perm_delete_post'))) return;
         try {
             const res = await fetch(`/api/permissions/${key}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה במחיקה');
+            if (!res.ok) throw new Error(data.error || this.t('err_delete'));
             this.showPermissionsManager();
         } catch (e) {
             alert('❌ ' + e.message);
@@ -1233,26 +1402,26 @@ class Dashboard {
         cc.innerHTML = `<p>📋 ${T('loading')}</p>`;
         try {
             const res = await fetch('/api/visibility-groups', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
-            if (!res.ok) throw new Error('שגיאה בטעינת קבוצות נראות');
+            if (!res.ok) throw new Error(this.t('err_load'));
             const { groups } = await res.json();
             this._vgCache = groups;
             const USER_TYPES = ['admin', 'matchmaker', 'medical_matchmaker', 'medical_expert', 'recommender', 'candidate'];
 
             const summary = (g) => g.everyone
-                ? '🌍 כל המשתמשים'
+                ? T('vg_everyone')
                 : ((g.audienceTypes && g.audienceTypes.length)
                     ? g.audienceTypes.map(t => this.getUserTypeLabel(t)).join(', ')
-                    : '🔒 רק המשתמש והמנהל הראשי');
+                    : T('vg_private'));
 
             const list = groups.map(g => `
                 <div style="display:flex; align-items:center; gap:.6rem; padding:.7rem; background:#f9fafb; border:1px solid #eee; border-radius:8px; margin-bottom:.5rem;">
                     <div style="flex:1;">
-                        <strong>${g.name}</strong> ${g.system ? '<small style="color:#999;">🔒 ברירת מחדל</small>' : ''}
+                        <strong>${g.name}</strong> ${g.system ? `<small style="color:#999;">${T('vg_default')}</small>` : ''}
                         ${g.description ? `<div style="color:#777; font-size:.85rem;">${g.description}</div>` : ''}
-                        <div style="color:#555; font-size:.85rem; margin-top:.2rem;">👁️ רואים: ${summary(g)}</div>
+                        <div style="color:#555; font-size:.85rem; margin-top:.2rem;">${T('vg_viewers_label')}${summary(g)}</div>
                     </div>
-                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editVisibilityGroup('${g.id}')">✏️ עריכה</button>
-                    ${g.system ? '' : `<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteVisibilityGroup('${g.id}')">🗑️ מחיקה</button>`}
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editVisibilityGroup('${g.id}')">✏️ ${T('btn_edit')}</button>
+                    ${g.system ? '' : `<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteVisibilityGroup('${g.id}')">🗑️ ${T('btn_delete')}</button>`}
                 </div>
             `).join('');
 
@@ -1264,25 +1433,25 @@ class Dashboard {
             cc.innerHTML = `
                 <div class="card">
                     <h2>${T('nav_visibility_groups')}</h2>
-                    <p style="color:#555;">הגדר קבוצות נראות בעלות שם. אחר כך — על כל שאלה/מידע מסמנים קבוצה במקום לעבור שדה-שדה. המשתמש עצמו והמנהל הראשי תמיד רואים את המידע.</p>
+                    <p style="color:#555;">${T('vg_intro')}</p>
 
                     <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin:1rem 0;">
-                        <h3 id="vgFormTitle" style="margin-top:0;">➕ קבוצה חדשה</h3>
+                        <h3 id="vgFormTitle" style="margin-top:0;">${T('vg_new')}</h3>
                         <input type="hidden" id="vgEditingId" value="">
-                        <div class="form-group"><label>שם הקבוצה</label><input id="vgName" placeholder="לדוגמא: רק שדכנים בכירים" style="width:100%;"></div>
-                        <div class="form-group"><label>תיאור (לא חובה)</label><input id="vgDesc" placeholder="תיאור קצר" style="width:100%;"></div>
+                        <div class="form-group"><label>${T('vg_name')}</label><input id="vgName" placeholder="${T('vg_name_ph')}" style="width:100%;"></div>
+                        <div class="form-group"><label>${T('vg_desc_label')}</label><input id="vgDesc" placeholder="${T('vg_desc_ph')}" style="width:100%;"></div>
                         <label style="display:flex; align-items:center; gap:.4rem; margin:.4rem 0;">
-                            <input type="checkbox" id="vgEveryone" onchange="dashboard.toggleVgEveryone()"> 🌍 גלוי לכל המשתמשים
+                            <input type="checkbox" id="vgEveryone" onchange="dashboard.toggleVgEveryone()"> ${T('rec_visible_all')}
                         </label>
-                        <div id="vgTypesWrap"><label style="font-weight:600;">או — סוגי משתמש שיכולים לראות:</label><div style="margin-top:.3rem;">${typeChecks}</div></div>
+                        <div id="vgTypesWrap"><label style="font-weight:600;">${T('vg_or_types')}</label><div style="margin-top:.3rem;">${typeChecks}</div></div>
                         <div style="margin-top:.7rem;">
-                            <button class="btn-primary" onclick="dashboard.saveVisibilityGroup()">💾 שמירה</button>
-                            <button class="btn-secondary" onclick="dashboard.showVisibilityGroupsManager()">ניקוי</button>
+                            <button class="btn-primary" onclick="dashboard.saveVisibilityGroup()">${T('save_icon')}</button>
+                            <button class="btn-secondary" onclick="dashboard.showVisibilityGroupsManager()">${T('comm_clear')}</button>
                         </div>
                         <div id="vgMessage" style="margin-top:.5rem;"></div>
                     </div>
 
-                    <h3>קבוצות קיימות (${groups.length})</h3>
+                    <h3>${T('vg_existing')} (${groups.length})</h3>
                     ${list}
                 </div>
             `;
@@ -1300,7 +1469,7 @@ class Dashboard {
     editVisibilityGroup(id) {
         const g = (this._vgCache || []).find(x => x.id === id);
         if (!g) return;
-        document.getElementById('vgFormTitle').textContent = '✏️ עריכת קבוצה: ' + g.name;
+        document.getElementById('vgFormTitle').textContent = this.t('vg_edit_prefix') + g.name;
         document.getElementById('vgEditingId').value = g.id;
         document.getElementById('vgName').value = g.name;
         document.getElementById('vgDesc').value = g.description || '';
@@ -1316,7 +1485,7 @@ class Dashboard {
         const description = document.getElementById('vgDesc').value.trim();
         const everyone = document.getElementById('vgEveryone').checked;
         const audienceTypes = [...document.querySelectorAll('.vgType:checked')].map(cb => cb.value);
-        if (!name) { this.showMessage('חובה למלא שם לקבוצה', 'error', 'vgMessage'); return; }
+        if (!name) { this.showMessage(this.t('vg_name_required'), 'error', 'vgMessage'); return; }
         try {
             const url = id ? `/api/visibility-groups/${id}` : '/api/visibility-groups';
             const res = await fetch(url, {
@@ -1325,7 +1494,7 @@ class Dashboard {
                 body: JSON.stringify({ name, description, everyone, audienceTypes })
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה בשמירה');
+            if (!res.ok) throw new Error(data.error || this.t('err_save'));
             this.showVisibilityGroupsManager();
         } catch (e) {
             this.showMessage(e.message, 'error', 'vgMessage');
@@ -1334,11 +1503,11 @@ class Dashboard {
 
     async deleteVisibilityGroup(id) {
         const g = (this._vgCache || []).find(x => x.id === id);
-        if (!confirm(`למחוק את הקבוצה "${g ? g.name : id}"?`)) return;
+        if (!confirm(this.t('vg_delete_pre') + `"${g ? g.name : id}"` + this.t('vg_delete_post'))) return;
         try {
             const res = await fetch(`/api/visibility-groups/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה במחיקה');
+            if (!res.ok) throw new Error(data.error || this.t('err_delete'));
             this.showVisibilityGroupsManager();
         } catch (e) {
             alert('❌ ' + e.message);
@@ -1355,12 +1524,12 @@ class Dashboard {
         cc.innerHTML = `
             <div class="card">
                 <h2>${T('nav_recommendations')}</h2>
-                ${canAdd ? `<button class="btn-primary" onclick="dashboard.showAddRecommendationForm()">➕ הוספת המלצה</button>` : ''}
+                ${canAdd ? `<button class="btn-primary" onclick="dashboard.showAddRecommendationForm()">${T('rec_add')}</button>` : ''}
                 <div style="display:grid; grid-template-columns:1fr 1fr 1fr auto; gap:.5rem; align-items:end; margin:1rem 0; background:#f9fafb; padding:.8rem; border-radius:8px;">
-                    <div><label style="font-size:.85rem;">שם המומלץ</label><input id="recQRecommended" style="width:100%;"></div>
-                    <div><label style="font-size:.85rem;">שם הממליץ</label><input id="recQRecommender" style="width:100%;"></div>
-                    <div><label style="font-size:.85rem;">נושא</label><input id="recQTopic" style="width:100%;"></div>
-                    <button class="btn-secondary" onclick="dashboard.loadRecommendations()">🔍 חיפוש</button>
+                    <div><label style="font-size:.85rem;">${T('rec_recommended_name')}</label><input id="recQRecommended" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">${T('rec_recommender_name')}</label><input id="recQRecommender" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">${T('rec_topic_short')}</label><input id="recQTopic" style="width:100%;"></div>
+                    <button class="btn-secondary" onclick="dashboard.loadRecommendations()">${T('btn_search')}</button>
                 </div>
                 <div id="recList"><p>📋 ${T('loading')}</p></div>
             </div>
@@ -1378,16 +1547,16 @@ class Dashboard {
         try {
             const res = await fetch('/api/recommendations?' + qs.toString(), { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this._recCache = data.recommendations || [];
             cont.innerHTML = this._recCache.length
                 ? this._recCache.map(r => this.recCardHtml(r)).join('')
-                : '<p style="color:#888;">לא נמצאו המלצות.</p>';
+                : `<p style="color:#888;">${this.t('rec_none')}</p>`;
         } catch (e) { cont.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
 
     recStatusBadge(s) {
-        const m = { draft: ['📝 טיוטה', '#6b7280'], pending: ['🟡 ממתין לאישור', '#d97706'], published: ['🟢 פורסם', '#059669'], archived: ['🗄️ ארכיון', '#6b7280'] };
+        const m = { draft: [this.t('rec_status_draft'), '#6b7280'], pending: [this.t('rec_status_pending'), '#d97706'], published: [this.t('rec_status_published'), '#059669'], archived: [this.t('rec_status_archived'), '#6b7280'] };
         const [t, c] = m[s] || [s, '#6b7280'];
         return `<span style="color:${c}; font-weight:600; font-size:.85rem;">${t}</span>`;
     }
@@ -1397,50 +1566,50 @@ class Dashboard {
         const id = r.recommendationId;
         const A = [];
         if (r.status === 'pending' && (auth.hasPermission('approve_recommendation') || auth.hasPermission('publish_recommendation')))
-            A.push(`<button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.recPublish('${id}')">✅ אישור ופרסום</button>`);
+            A.push(`<button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.recPublish('${id}')">${this.t('rec_approve_publish')}</button>`);
         if (r.status === 'published')
-            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recDelete('${id}','publication')">⤺ הסר מפרסום</button>`);
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recDelete('${id}','publication')">${this.t('rec_unpublish')}</button>`);
         if (r.status !== 'archived' && auth.hasPermission('archive_recommendation'))
-            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recDelete('${id}','archive')">🗄️ לארכיון</button>`);
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recDelete('${id}','archive')">${this.t('rec_to_archive')}</button>`);
         if (auth.hasPermission('set_recommendation_viewers'))
-            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recViewers('${id}')">👁️ מורשי צפייה</button>`);
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recViewers('${id}')">${this.t('rec_viewers')}</button>`);
         if (auth.hasPermission('rate_recommendation_reliability'))
-            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recRate('${id}')">⭐ דרג אמינות</button>`);
+            A.push(`<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.recRate('${id}')">${this.t('rec_rate')}</button>`);
         if (auth.hasPermission('delete_recommendation'))
-            A.push(`<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.recDelete('${id}','full')">🗑️ מחק</button>`);
-        const rel = (r.reliabilityRating != null) ? `<span style="font-size:.85rem; color:#b45309;">⭐ אמינות ${r.reliabilityRating}/10</span>` : '';
+            A.push(`<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.recDelete('${id}','full')">${this.t('rec_delete')}</button>`);
+        const rel = (r.reliabilityRating != null) ? `<span style="font-size:.85rem; color:#b45309;">⭐ ${this.t('rec_reliability_word')} ${r.reliabilityRating}/10</span>` : '';
         const content = esc(r.content || '');
         return `
             <div style="border:1px solid #e5e7eb; border-radius:8px; padding:1rem; margin-bottom:.7rem; background:#fff;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem;">
-                    <strong>${esc(r.topic) || '(ללא נושא)'}</strong>
+                    <strong>${esc(r.topic) || this.t('rec_no_topic')}</strong>
                     <div style="display:flex; gap:.7rem; align-items:center;">${rel}${this.recStatusBadge(r.status)}</div>
                 </div>
                 <div style="color:#555; font-size:.9rem; margin:.3rem 0;">
-                    מומלץ: <strong>${esc(r.recommendedName) || '—'}</strong> · ממליץ: <strong>${esc(r.recommenderName) || '—'}</strong>
-                    ${r.relationship ? ` · קשר: ${esc(r.relationship)}` : ''}
+                    ${this.t('rec_recommended_label')}: <strong>${esc(r.recommendedName) || '—'}</strong> · ${this.t('rec_recommender_label')}: <strong>${esc(r.recommenderName) || '—'}</strong>
+                    ${r.relationship ? ` · ${this.t('rec_relationship_label')}: ${esc(r.relationship)}` : ''}
                 </div>
                 <div style="color:#333; white-space:pre-wrap; margin:.4rem 0;">${content.slice(0, 350)}${content.length > 350 ? '…' : ''}</div>
-                ${r.notes ? `<div style="color:#888; font-size:.85rem;">הערות: ${esc(r.notes)}</div>` : ''}
+                ${r.notes ? `<div style="color:#888; font-size:.85rem;">${this.t('rec_notes_label')}: ${esc(r.notes)}</div>` : ''}
                 <div style="display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.6rem;">${A.join('')}</div>
             </div>
         `;
     }
 
-    async recPublish(id) { if (confirm('לאשר ולפרסם את ההמלצה?')) this._recAction(`/api/recommendations/${id}/publish`, 'POST'); }
+    async recPublish(id) { if (confirm(this.t('rec_confirm_publish'))) this._recAction(`/api/recommendations/${id}/publish`, 'POST'); }
     async recDelete(id, mode) {
-        const msg = { publication: 'להסיר את ההמלצה מפרסום?', archive: 'להעביר את ההמלצה לארכיון?', full: 'למחוק את ההמלצה לגמרי? פעולה בלתי הפיכה!' }[mode];
+        const msg = { publication: this.t('rec_confirm_unpublish'), archive: this.t('rec_confirm_archive'), full: this.t('rec_confirm_delete') }[mode];
         if (confirm(msg)) this._recAction(`/api/recommendations/${id}?mode=${mode}`, 'DELETE');
     }
     async recRate(id) {
-        const v = prompt('דירוג אמינות ההמלצה (0-10):');
+        const v = prompt(this.t('rec_rate_prompt'));
         if (v !== null && v.trim() !== '') this._recAction(`/api/recommendations/${id}/reliability`, 'PUT', { rating: v.trim() });
     }
     async _recAction(url, method, body) {
         try {
             const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: body ? JSON.stringify(body) : undefined });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.loadRecommendations();
         } catch (e) { alert('❌ ' + e.message); }
     }
@@ -1451,29 +1620,29 @@ class Dashboard {
         const esc = (s) => (s || '').toString().replace(/"/g, '&quot;');
         document.getElementById('contentContainer').innerHTML = `
             <div class="card" style="max-width:720px;">
-                <h2>➕ הוספת המלצה</h2>
-                <div class="form-group"><label>שם המומלץ</label><input id="recRecommended" placeholder="שם מלא של המומלץ"></div>
-                <div class="form-group"><label>שם הממליץ</label><input id="recRecommender" value="${esc(recName)}"></div>
-                <div class="form-group"><label>הקשר בין הממליץ למומלץ (גילוי נאות)</label><input id="recRelationship" placeholder="לדוגמא: שכן / חבר / מלמד..."></div>
-                <div class="form-group"><label>נושא ההמלצה</label><input id="recTopic"></div>
-                <div class="form-group"><label>תוכן ההמלצה <span style="color:#dc2626;">*</span></label><textarea id="recContent" rows="5" style="width:100%;"></textarea></div>
-                <div class="form-group"><label>הערות</label><input id="recNotes"></div>
-                <h3 style="color:#764ba2; border-bottom:1px solid #eee;">מי רשאי לצפות?</h3>
-                <p style="font-size:.85rem; color:#888;">המומלץ והמנהל הראשי תמיד נכללים אוטומטית.</p>
-                <label style="display:flex; align-items:center; gap:.4rem; margin:.3rem 0;"><input type="checkbox" id="recEveryone" onchange="dashboard.recToggleEveryone()"> 🌍 גלוי לכל המשתמשים</label>
+                <h2>${this.t('rec_add')}</h2>
+                <div class="form-group"><label>${this.t('rec_recommended_name')}</label><input id="recRecommended" placeholder="${this.t('rec_recommended_ph')}"></div>
+                <div class="form-group"><label>${this.t('rec_recommender_name')}</label><input id="recRecommender" value="${esc(recName)}"></div>
+                <div class="form-group"><label>${this.t('rec_relationship_full')}</label><input id="recRelationship" placeholder="${this.t('rec_relationship_ph')}"></div>
+                <div class="form-group"><label>${this.t('rec_topic_full')}</label><input id="recTopic"></div>
+                <div class="form-group"><label>${this.t('rec_content')} <span style="color:#dc2626;">*</span></label><textarea id="recContent" rows="5" style="width:100%;"></textarea></div>
+                <div class="form-group"><label>${this.t('notes')}</label><input id="recNotes"></div>
+                <h3 style="color:#764ba2; border-bottom:1px solid #eee;">${this.t('rec_who_can_view')}</h3>
+                <p style="font-size:.85rem; color:#888;">${this.t('rec_auto_included')}</p>
+                <label style="display:flex; align-items:center; gap:.4rem; margin:.3rem 0;"><input type="checkbox" id="recEveryone" onchange="dashboard.recToggleEveryone()"> ${this.t('rec_visible_all')}</label>
                 <div id="recTypesWrap" style="display:flex; flex-wrap:wrap; gap:.6rem; margin:.3rem 0;">
                     ${this.REC_USER_TYPES().map(t => `<label style="display:inline-flex; align-items:center; gap:.3rem;"><input type="checkbox" class="recVisType" value="${t}"> ${this.getUserTypeLabel(t)}</label>`).join('')}
                 </div>
-                <h3 style="color:#764ba2; border-bottom:1px solid #eee;">תזמון פרסום</h3>
+                <h3 style="color:#764ba2; border-bottom:1px solid #eee;">${this.t('rec_publish_timing')}</h3>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
-                    <div class="form-group"><label>זמן פרסום</label><select id="recTiming"><option value="immediate">מיידי</option><option value="future">עתידי</option><option value="limited">מוגבל בזמן</option></select></div>
-                    <div class="form-group"><label>משך הפרסום</label><select id="recDuration"><option value="forever">לתמיד</option><option value="period">לתקופה</option></select></div>
-                    <div class="form-group"><label>תאריך התחלה</label><input type="date" id="recStart"></div>
-                    <div class="form-group"><label>תאריך סיום</label><input type="date" id="recEnd"></div>
+                    <div class="form-group"><label>${this.t('rec_publish_time')}</label><select id="recTiming"><option value="immediate">${this.t('rec_timing_immediate')}</option><option value="future">${this.t('rec_timing_future')}</option><option value="limited">${this.t('rec_timing_limited')}</option></select></div>
+                    <div class="form-group"><label>${this.t('rec_duration')}</label><select id="recDuration"><option value="forever">${this.t('rec_duration_forever')}</option><option value="period">${this.t('rec_duration_period')}</option></select></div>
+                    <div class="form-group"><label>${this.t('rec_start_date')}</label><input type="date" id="recStart"></div>
+                    <div class="form-group"><label>${this.t('rec_end_date')}</label><input type="date" id="recEnd"></div>
                 </div>
                 <div style="margin-top:1rem;">
-                    <button class="btn-primary" onclick="dashboard.submitRecommendation()">💾 שמירה ושליחה לאישור</button>
-                    <button class="btn-secondary" onclick="dashboard.showRecommendationsView()">ביטול</button>
+                    <button class="btn-primary" onclick="dashboard.submitRecommendation()">${this.t('rec_save_submit')}</button>
+                    <button class="btn-secondary" onclick="dashboard.showRecommendationsView()">${this.t('btn_cancel')}</button>
                 </div>
                 <div id="recAddMessage" style="margin-top:.5rem;"></div>
             </div>
@@ -1489,7 +1658,7 @@ class Dashboard {
     async submitRecommendation() {
         const g = (id) => (document.getElementById(id)?.value || '').trim();
         const content = g('recContent');
-        if (!content) { this.showMessage('חובה למלא את תוכן ההמלצה', 'error', 'recAddMessage'); return; }
+        if (!content) { this.showMessage(this.t('rec_content_required'), 'error', 'recAddMessage'); return; }
         const body = {
             recommendedName: g('recRecommended'), recommenderName: g('recRecommender'),
             relationship: g('recRelationship'), topic: g('recTopic'), content, notes: g('recNotes'),
@@ -1504,8 +1673,8 @@ class Dashboard {
         try {
             const res = await fetch('/api/recommendations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage('✅ ' + (data.message || 'נשמר'), 'success', 'recAddMessage');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + (data.message || this.t('saved')), 'success', 'recAddMessage');
             setTimeout(() => this.showRecommendationsView(), 1200);
         } catch (e) { this.showMessage(e.message, 'error', 'recAddMessage'); }
     }
@@ -1516,15 +1685,15 @@ class Dashboard {
         const vis = r.visibility || {};
         document.getElementById('contentContainer').innerHTML = `
             <div class="card" style="max-width:600px;">
-                <h2>👁️ מורשי צפייה — ${(r.topic || 'המלצה')}</h2>
-                <p style="font-size:.85rem; color:#888;">המומלץ והמנהל הראשי תמיד רואים.</p>
-                <label style="display:flex; align-items:center; gap:.4rem; margin:.4rem 0;"><input type="checkbox" id="rvEveryone" ${vis.everyone ? 'checked' : ''} onchange="dashboard.rvToggle()"> 🌍 גלוי לכל המשתמשים</label>
+                <h2>${this.t('rec_viewers_title_prefix')}${(r.topic || this.t('rec_word'))}</h2>
+                <p style="font-size:.85rem; color:#888;">${this.t('rec_viewers_always')}</p>
+                <label style="display:flex; align-items:center; gap:.4rem; margin:.4rem 0;"><input type="checkbox" id="rvEveryone" ${vis.everyone ? 'checked' : ''} onchange="dashboard.rvToggle()"> ${this.t('rec_visible_all')}</label>
                 <div id="rvTypes" style="display:flex; flex-wrap:wrap; gap:.6rem; margin:.4rem 0;">
                     ${this.REC_USER_TYPES().map(t => `<label style="display:inline-flex; align-items:center; gap:.3rem;"><input type="checkbox" class="rvType" value="${t}" ${(vis.audienceTypes || []).includes(t) ? 'checked' : ''}> ${this.getUserTypeLabel(t)}</label>`).join('')}
                 </div>
                 <div style="margin-top:1rem;">
-                    <button class="btn-primary" onclick="dashboard.saveRecViewers('${id}')">💾 שמירה</button>
-                    <button class="btn-secondary" onclick="dashboard.showRecommendationsView()">חזרה</button>
+                    <button class="btn-primary" onclick="dashboard.saveRecViewers('${id}')">${this.t('save_icon')}</button>
+                    <button class="btn-secondary" onclick="dashboard.showRecommendationsView()">${this.t('btn_back2')}</button>
                 </div>
                 <div id="rvMessage" style="margin-top:.5rem;"></div>
             </div>
@@ -1541,13 +1710,58 @@ class Dashboard {
         try {
             const res = await fetch(`/api/recommendations/${id}/viewers`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showRecommendationsView();
         } catch (e) { this.showMessage(e.message, 'error', 'rvMessage'); }
     }
 
     // ===== Matchmaker & candidate desks (parts 6-7) =====
     _esc(s) { return (s || '').toString().replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+    _locale() { const l = (typeof i18n !== 'undefined') ? i18n.lang : 'he'; return l === 'he' ? 'he-IL' : l === 'yi' ? 'yi' : 'en-US'; }
+
+    // ===== Dynamic profile-field schema (part 2) =====
+    async loadProfileFields() {
+        try {
+            const r = await fetch('/api/profile-fields', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (r.ok) this.profileFields = (await r.json()).fields || [];
+        } catch (e) { /* fall back to whatever is cached */ }
+    }
+    _pfLabel(f) { return f.labelKey ? this.t(f.labelKey) : (f.label || f.key); }
+    _pfGroupLabel(g) {
+        const map = { personal: 'cu_personal_details', contact: 'cu_contact_details', address: 'pf_address' };
+        return map[g] ? this.t(map[g]) : g;   // custom groups use their literal name
+    }
+    _groupedFields() {
+        const fields = this.profileFields || [];
+        const order = [], groups = {};
+        fields.forEach(f => { if (!groups[f.group]) { groups[f.group] = []; order.push(f.group); } groups[f.group].push(f); });
+        return order.map(g => ({ group: g, fields: groups[g] }));
+    }
+    // Render one field definition into a form-group. idPrefix scopes the input id.
+    renderProfileField(f, idPrefix, value) {
+        const id = idPrefix + f.key;
+        const esc = (s) => this._esc(s).replace(/"/g, '&quot;');
+        const lab = this._esc(this._pfLabel(f)) + (f.required ? ' <span style="color:#dc2626;">*</span>' : '');
+        if (f.type === 'select') {
+            const opts = (f.options || []).map(o => {
+                const ov = (o && typeof o === 'object') ? o.value : o;
+                const ol = (o && typeof o === 'object') ? (o.labelKey ? this.t(o.labelKey) : (o.label || o.value)) : o;
+                return `<option value="${esc(ov)}" ${value === ov ? 'selected' : ''}>${this._esc(ol)}</option>`;
+            }).join('');
+            return `<div class="form-group"><label>${lab}</label><select id="${id}"><option value="">—</option>${opts}</select></div>`;
+        }
+        const inputType = (f.type === 'date' || f.type === 'number') ? f.type : 'text';
+        const dir = f.type === 'tel' ? ' style="direction:ltr;"' : '';
+        return `<div class="form-group"><label>${lab}</label><input type="${inputType}" id="${id}" value="${esc(value)}"${dir}></div>`;
+    }
+    // Render all fields grouped into sections (for wizard details + profile tab).
+    renderProfileFieldsGrouped(idPrefix, profile) {
+        return this._groupedFields().map(({ group, fields }) => `
+            <h3 style="margin:1.2rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">${this._esc(this._pfGroupLabel(group))}</h3>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem;">
+                ${fields.map(f => this.renderProfileField(f, idPrefix, (profile || {})[f.key] || '')).join('')}
+            </div>`).join('');
+    }
 
     // ===== Questionnaire flow editor (part 3, stage 1) =====
     async showQuestionnaireFlowEditor() {
@@ -1569,7 +1783,7 @@ class Dashboard {
     renderFlowEditor() {
         const qs = this._flowQuestions, flow = this._flow;
         const short = (t) => this._esc((t || '').slice(0, 45));
-        const nextOpts = (sel) => `<option value="">— סיום השאלון —</option>` + qs.map(q => `<option value="${q.questionId}" ${sel === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
+        const nextOpts = (sel) => `<option value="">${this.t('fe_end')}</option>` + qs.map(q => `<option value="${q.questionId}" ${sel === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
         const startOpts = qs.map(q => `<option value="${q.questionId}" ${flow.startQuestionId === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
         const cards = qs.map(q => {
             const n = flow.nodes[q.questionId];
@@ -1577,31 +1791,31 @@ class Dashboard {
             this._flowOpts[q.questionId] = opts;
             const branchRows = opts.map((o, oi) => {
                 const b = (n.branches || []).find(x => x.answer === o);
-                return `<div style="display:flex; gap:.5rem; align-items:center; margin:.2rem 0;"><span style="min-width:120px; font-size:.85rem;">אם "${this._esc(o)}" →</span><select onchange="dashboard.setBranch('${q.questionId}',${oi},this.value)" style="flex:1;">${nextOpts(b ? b.next : '')}</select></div>`;
+                return `<div style="display:flex; gap:.5rem; align-items:center; margin:.2rem 0;"><span style="min-width:120px; font-size:.85rem;">${this.t('fe_if_pre')}${this._esc(o)}${this.t('fe_if_post')}</span><select onchange="dashboard.setBranch('${q.questionId}',${oi},this.value)" style="flex:1;">${nextOpts(b ? b.next : '')}</select></div>`;
             }).join('');
             return `
                 <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.6rem;">
                     <strong>${short(q.text)}</strong> <small style="color:#888;">(${q.type || '—'})</small>
                     <div style="display:grid; grid-template-columns:auto 1fr; gap:.5rem 1rem; margin-top:.5rem; align-items:center;">
-                        <label style="font-size:.85rem;">דרגת קדימות</label>
+                        <label style="font-size:.85rem;">${this.t('fe_priority')}</label>
                         <input type="number" min="1" value="${n.priorityLevel || 1}" onchange="dashboard.setFlowField('${q.questionId}','priorityLevel',this.value)" style="width:80px;">
-                        <label style="font-size:.85rem;">דירוג חשיבות חובה</label>
+                        <label style="font-size:.85rem;">${this.t('fe_require_importance')}</label>
                         <input type="checkbox" ${n.requireImportance ? 'checked' : ''} onchange="dashboard.setFlowField('${q.questionId}','requireImportance',this.checked)" style="width:18px; height:18px;">
-                        <label style="font-size:.85rem;">שאלת מראה (מה מקובל מהמין השני)</label>
+                        <label style="font-size:.85rem;">${this.t('fe_mirror')}</label>
                         <input type="checkbox" ${n.mirror ? 'checked' : ''} onchange="dashboard.setFlowField('${q.questionId}','mirror',this.checked)" style="width:18px; height:18px;">
-                        <label style="font-size:.85rem;">שאלה הבאה (ברירת מחדל)</label>
+                        <label style="font-size:.85rem;">${this.t('fe_default_next')}</label>
                         <select onchange="dashboard.setFlowField('${q.questionId}','defaultNext',this.value)">${nextOpts(n.defaultNext)}</select>
                     </div>
-                    ${branchRows ? `<div style="margin-top:.5rem; background:#f9fafb; padding:.5rem; border-radius:6px;"><div style="font-size:.85rem; font-weight:600; margin-bottom:.2rem;">🔀 הסתעפות לפי תשובה (גובר על ברירת המחדל):</div>${branchRows}</div>` : ''}
+                    ${branchRows ? `<div style="margin-top:.5rem; background:#f9fafb; padding:.5rem; border-radius:6px;"><div style="font-size:.85rem; font-weight:600; margin-bottom:.2rem;">${this.t('fe_branch_title')}</div>${branchRows}</div>` : ''}
                 </div>`;
         }).join('');
         document.getElementById('contentContainer').innerHTML = `
             <div class="card">
                 <h2>${this.t('nav_questionnaire_flow')}</h2>
-                <p style="color:#555;">קבע את סדר השאלות, ההסתעפות לפי תשובות, ודרגות הקדימות.</p>
-                <div class="form-group"><label>שאלה ראשונה בשאלון</label><select id="flowStart">${startOpts}</select></div>
-                <div>${cards || '<p style="color:#888;">אין שאלות. הוסף שאלות תחילה במכין השאלות.</p>'}</div>
-                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveFlow()">💾 שמירת סדר השאלון</button></div>
+                <p style="color:#555;">${this.t('fe_intro')}</p>
+                <div class="form-group"><label>${this.t('fe_first_q')}</label><select id="flowStart">${startOpts}</select></div>
+                <div>${cards || `<p style="color:#888;">${this.t('fe_no_questions')}</p>`}</div>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveFlow()">${this.t('fe_save')}</button></div>
                 <div id="flowMsg" style="margin-top:.5rem;"></div>
             </div>`;
     }
@@ -1623,8 +1837,8 @@ class Dashboard {
         this._flow.startQuestionId = document.getElementById('flowStart')?.value || this._flow.startQuestionId;
         try {
             const res = await fetch('/api/questionnaire/flow', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(this._flow) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage('✅ סדר השאלון נשמר', 'success', 'flowMsg');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + this.t('fe_saved'), 'success', 'flowMsg');
         } catch (e) { this.showMessage(e.message, 'error', 'flowMsg'); }
     }
 
@@ -1635,30 +1849,30 @@ class Dashboard {
             <div class="card">
                 <h2>${this.t('nav_matchmaker_desk')}</h2>
                 <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem;">
-                    ${(can('add_recommendation') || can('search_recommendations')) ? `<button class="btn-secondary" onclick="dashboard.switchView('recommendations')">💬 המלצות</button>` : ''}
-                    <button class="btn-secondary" onclick="dashboard.switchView('matches')">💑 התאמות</button>
+                    ${(can('add_recommendation') || can('search_recommendations')) ? `<button class="btn-secondary" onclick="dashboard.switchView('recommendations')">${this.t('nav_recommendations')}</button>` : ''}
+                    <button class="btn-secondary" onclick="dashboard.switchView('matches')">${this.t('nav_matches')}</button>
                 </div>
                 ${can('request_candidate_assignment') ? `
                 <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin-bottom:1rem;">
-                    <h3 style="margin-top:0;">➕ בקשת שיוך מועמד</h3>
+                    <h3 style="margin-top:0;">${this.t('asg_request_title')}</h3>
                     <div style="display:flex; gap:.5rem; align-items:end;">
-                        <div style="flex:1;"><label>מועמד</label><select id="asgCandidate" style="width:100%;"></select></div>
-                        <button class="btn-primary" onclick="dashboard.requestAssignment()">שלח בקשה</button>
+                        <div style="flex:1;"><label>${this.t('candidate_word')}</label><select id="asgCandidate" style="width:100%;"></select></div>
+                        <button class="btn-primary" onclick="dashboard.requestAssignment()">${this.t('asg_send_request')}</button>
                     </div>
                     <div id="asgReqMsg" style="margin-top:.4rem;"></div>
                 </div>` : ''}
-                <h3>המועמדים שלי</h3>
-                <div id="myAssignments"><p>📋 טוען…</p></div>
-                ${canManage ? `<h3 style="margin-top:1.5rem;">בקשות ממתינות לאישור</h3><div id="pendingAssignments"><p>📋 טוען…</p></div>` : ''}
-                <h3 style="margin-top:1.5rem;">📨 פנייה להנהלה</h3>
+                <h3>${this.t('asg_my_candidates')}</h3>
+                <div id="myAssignments"><p>${this.t('loading_short')}</p></div>
+                ${canManage ? `<h3 style="margin-top:1.5rem;">${this.t('asg_pending_title')}</h3><div id="pendingAssignments"><p>${this.t('loading_short')}</p></div>` : ''}
+                <h3 style="margin-top:1.5rem;">${this.t('msg_contact_title')}</h3>
                 ${(can('suggest_to_admin') || can('contact_management')) ? `
                 <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px;">
-                    <select id="msgKind" style="margin-bottom:.4rem;"><option value="suggestion">הצעה (שאלה/קטגוריה/עבודה)</option><option value="contact">הודעה/הערה כללית</option></select>
-                    <input id="msgSubject" placeholder="נושא" style="width:100%; margin-bottom:.4rem;">
-                    <textarea id="msgBody" rows="3" placeholder="תוכן הפנייה" style="width:100%;"></textarea>
-                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">שליחה</button>
+                    <select id="msgKind" style="margin-bottom:.4rem;"><option value="suggestion">${this.t('msg_kind_suggestion')}</option><option value="contact">${this.t('msg_kind_contact')}</option></select>
+                    <input id="msgSubject" placeholder="${this.t('msg_subject')}" style="width:100%; margin-bottom:.4rem;">
+                    <textarea id="msgBody" rows="3" placeholder="${this.t('msg_body_ph')}" style="width:100%;"></textarea>
+                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${this.t('msg_send')}</button>
                     <div id="msgSendMsg" style="margin-top:.4rem;"></div>
-                </div>` : '<p style="color:#888;">אין לך הרשאה לשלוח פנייה.</p>'}
+                </div>` : `<p style="color:#888;">${this.t('msg_no_perm')}</p>`}
             </div>`;
         this.loadMyAssignments();
         if (canManage) this.loadPendingAssignments();
@@ -1677,12 +1891,12 @@ class Dashboard {
 
     async requestAssignment() {
         const cid = document.getElementById('asgCandidate')?.value;
-        if (!cid) { this.showMessage('בחר מועמד', 'error', 'asgReqMsg'); return; }
+        if (!cid) { this.showMessage(this.t('match_pick_candidate'), 'error', 'asgReqMsg'); return; }
         try {
             const res = await fetch('/api/assignments', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ candidateId: cid }) });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage('✅ ' + (data.message || 'נשלח'), 'success', 'asgReqMsg');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + (data.message || this.t('sent')), 'success', 'asgReqMsg');
             this.loadMyAssignments();
         } catch (e) { this.showMessage(e.message, 'error', 'asgReqMsg'); }
     }
@@ -1693,18 +1907,18 @@ class Dashboard {
             const res = await fetch('/api/assignments?scope=mine', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
             this._asgCache = data.assignments || [];
-            const lbl = { requested: '🟡 ממתין לאישור', approved: '🟢 משויך', rejected: '🔴 נדחה', unassign_requested: '🟠 ממתין לביטול' };
+            const lbl = { requested: this.t('asg_status_requested'), approved: this.t('asg_status_approved'), rejected: this.t('asg_status_rejected'), unassign_requested: this.t('asg_status_unassign') };
             cont.innerHTML = this._asgCache.length ? this._asgCache.map(a => `
                 <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.7rem; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem;">
                     <span><strong>${this._esc(a.candidateName)}</strong> · <small>${lbl[a.status] || a.status}</small></span>
                     <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
                         ${a.status === 'approved' ? `
-                          ${auth.hasPermission('log_candidate_interaction') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showInteractions('${a.assignmentId}')">📝 יומן (${(a.interactions || []).length})</button>` : ''}
-                          ${auth.hasPermission('rate_assigned_candidates') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showAssignmentRating('${a.assignmentId}')">⭐ דירוג</button>` : ''}
-                          ${auth.hasPermission('request_unassign_candidate') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.requestUnassign('${a.assignmentId}')">בקשת ביטול</button>` : ''}
+                          ${auth.hasPermission('log_candidate_interaction') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showInteractions('${a.assignmentId}')">${this.t('asg_log_prefix')}(${(a.interactions || []).length})</button>` : ''}
+                          ${auth.hasPermission('rate_assigned_candidates') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showAssignmentRating('${a.assignmentId}')">${this.t('asg_rating')}</button>` : ''}
+                          ${auth.hasPermission('request_unassign_candidate') ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.requestUnassign('${a.assignmentId}')">${this.t('asg_unassign_req')}</button>` : ''}
                         ` : ''}
                     </div>
-                </div>`).join('') : '<p style="color:#888;">אין מועמדים משויכים.</p>';
+                </div>`).join('') : `<p style="color:#888;">${this.t('asg_none')}</p>`;
         } catch (e) { cont.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
 
@@ -1715,44 +1929,44 @@ class Dashboard {
             const data = await res.json();
             cont.innerHTML = (data.assignments || []).map(a => `
                 <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.7rem; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem;">
-                    <span><strong>${this._esc(a.candidateName)}</strong> → ${this._esc(a.matchmakerName)} · <small>${a.status === 'unassign_requested' ? 'בקשת ביטול' : 'בקשת שיוך'}</small></span>
+                    <span><strong>${this._esc(a.candidateName)}</strong> → ${this._esc(a.matchmakerName)} · <small>${a.status === 'unassign_requested' ? this.t('asg_unassign_req') : this.t('asg_assign_req')}</small></span>
                     <div style="display:flex; gap:.4rem;">
                         ${a.status === 'requested'
-                            ? (auth.hasPermission('approve_candidate_assignment') ? `<button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.approveAssignment('${a.assignmentId}','approve')">אשר</button><button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.approveAssignment('${a.assignmentId}','reject')">דחה</button>` : '')
-                            : (auth.hasPermission('approve_unassign_candidate') ? `<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.approveUnassign('${a.assignmentId}')">אשר ביטול</button>` : '')}
+                            ? (auth.hasPermission('approve_candidate_assignment') ? `<button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.approveAssignment('${a.assignmentId}','approve')">${this.t('btn_approve')}</button><button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.approveAssignment('${a.assignmentId}','reject')">${this.t('btn_reject')}</button>` : '')
+                            : (auth.hasPermission('approve_unassign_candidate') ? `<button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.approveUnassign('${a.assignmentId}')">${this.t('asg_approve_unassign')}</button>` : '')}
                     </div>
-                </div>`).join('') || '<p style="color:#888;">אין בקשות ממתינות.</p>';
+                </div>`).join('') || `<p style="color:#888;">${this.t('asg_pending_none')}</p>`;
         } catch (e) { cont.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
 
     approveAssignment(id, action) { this._asgAction(`/api/assignments/${id}/${action}`, 'PUT'); }
-    requestUnassign(id) { if (confirm('לשלוח בקשת ביטול שיוך?')) this._asgAction(`/api/assignments/${id}/unassign-request`, 'POST'); }
-    approveUnassign(id) { if (confirm('לאשר ביטול השיוך?')) this._asgAction(`/api/assignments/${id}/unassign-approve`, 'PUT'); }
+    requestUnassign(id) { if (confirm(this.t('asg_confirm_unassign_req'))) this._asgAction(`/api/assignments/${id}/unassign-request`, 'POST'); }
+    approveUnassign(id) { if (confirm(this.t('asg_confirm_unassign_approve'))) this._asgAction(`/api/assignments/${id}/unassign-approve`, 'PUT'); }
     async _asgAction(url, method) {
         try {
             const res = await fetch(url, { method, headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.loadMyAssignments(); this.loadPendingAssignments();
         } catch (e) { alert('❌ ' + e.message); }
     }
 
     showInteractions(id) {
         const a = (this._asgCache || []).find(x => x.assignmentId === id); if (!a) return;
-        const rows = (a.interactions || []).map(i => `<div style="border-bottom:1px solid #f0f0f0; padding:.4rem 0;"><small style="color:#888;">${new Date(i.at).toLocaleString('he-IL')} · ${this._esc(i.byName)}</small><div>${this._esc(i.text)}</div></div>`).join('');
+        const rows = (a.interactions || []).map(i => `<div style="border-bottom:1px solid #f0f0f0; padding:.4rem 0;"><small style="color:#888;">${new Date(i.at).toLocaleString(this._locale())} · ${this._esc(i.byName)}</small><div>${this._esc(i.text)}</div></div>`).join('');
         document.getElementById('contentContainer').innerHTML = `
             <div class="card" style="max-width:640px;">
-                <h2>📝 יומן אינטראקציה — ${this._esc(a.candidateName)}</h2>
-                <div style="margin:1rem 0;">${rows || '<p style="color:#888;">אין רישומים.</p>'}</div>
-                <textarea id="intText" rows="3" placeholder="הוסף רישום…" style="width:100%;"></textarea>
-                <div style="margin-top:.5rem;"><button class="btn-primary" onclick="dashboard.addInteraction('${id}')">הוסף</button> <button class="btn-secondary" onclick="dashboard.showMatchmakerDeskView()">חזרה</button></div>
+                <h2>${this.t('asg_log_title_prefix')}${this._esc(a.candidateName)}</h2>
+                <div style="margin:1rem 0;">${rows || `<p style="color:#888;">${this.t('asg_log_none')}</p>`}</div>
+                <textarea id="intText" rows="3" placeholder="${this.t('asg_log_ph')}" style="width:100%;"></textarea>
+                <div style="margin-top:.5rem;"><button class="btn-primary" onclick="dashboard.addInteraction('${id}')">${this.t('btn_add')}</button> <button class="btn-secondary" onclick="dashboard.showMatchmakerDeskView()">${this.t('btn_back2')}</button></div>
                 <div id="intMsg"></div>
             </div>`;
     }
     async addInteraction(id) {
-        const text = document.getElementById('intText').value.trim(); if (!text) { this.showMessage('מלא תוכן', 'error', 'intMsg'); return; }
+        const text = document.getElementById('intText').value.trim(); if (!text) { this.showMessage(this.t('fill_content'), 'error', 'intMsg'); return; }
         try {
             const res = await fetch(`/api/assignments/${id}/interactions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ text }) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             await this.loadMyAssignments(); this.showInteractions(id);
         } catch (e) { this.showMessage(e.message, 'error', 'intMsg'); }
     }
@@ -1764,9 +1978,9 @@ class Dashboard {
         const r = a.ratings || {};
         document.getElementById('contentContainer').innerHTML = `
             <div class="card" style="max-width:520px;">
-                <h2>⭐ דירוג מועמד — ${this._esc(a.candidateName)}</h2>
+                <h2>${this.t('asg_rating_title_prefix')}${this._esc(a.candidateName)}</h2>
                 ${cats.map(c => `<div class="form-group"><label>${this._esc(c)} (0-10)</label><input type="number" min="0" max="10" id="rate_${this._esc(c)}" value="${r[c] ?? ''}" style="width:90px;"></div>`).join('')}
-                <div style="margin-top:.5rem;"><button class="btn-primary" onclick='dashboard.saveRating("${id}", ${JSON.stringify(cats)})'>שמירה</button> <button class="btn-secondary" onclick="dashboard.showMatchmakerDeskView()">חזרה</button></div>
+                <div style="margin-top:.5rem;"><button class="btn-primary" onclick='dashboard.saveRating("${id}", ${JSON.stringify(cats)})'>${this.t('save_word')}</button> <button class="btn-secondary" onclick="dashboard.showMatchmakerDeskView()">${this.t('btn_back2')}</button></div>
                 <div id="rateMsg"></div>
             </div>`;
     }
@@ -1775,7 +1989,7 @@ class Dashboard {
         cats.forEach(c => { const v = document.getElementById('rate_' + c)?.value; if (v !== '' && v != null) ratings[c] = v; });
         try {
             const res = await fetch(`/api/assignments/${id}/ratings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ ratings }) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showMatchmakerDeskView();
         } catch (e) { this.showMessage(e.message, 'error', 'rateMsg'); }
     }
@@ -1784,11 +1998,11 @@ class Dashboard {
         const kind = document.getElementById('msgKind')?.value || 'contact';
         const subject = document.getElementById('msgSubject')?.value.trim() || '';
         const body = document.getElementById('msgBody')?.value.trim() || '';
-        if (!body) { this.showMessage('מלא תוכן', 'error', 'msgSendMsg'); return; }
+        if (!body) { this.showMessage(this.t('fill_content'), 'error', 'msgSendMsg'); return; }
         try {
             const res = await fetch('/api/admin-messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ kind, subject, body }) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage('✅ הפנייה נשלחה להנהלה', 'success', 'msgSendMsg');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + this.t('msg_sent'), 'success', 'msgSendMsg');
             if (document.getElementById('msgSubject')) document.getElementById('msgSubject').value = '';
             document.getElementById('msgBody').value = '';
         } catch (e) { this.showMessage(e.message, 'error', 'msgSendMsg'); }
@@ -1796,9 +2010,9 @@ class Dashboard {
 
     showCandidateDeskView() {
         const can = (p) => auth.hasPermission(p);
-        const tiles = [{ v: 'questionnaire', i: '📝', l: 'השאלון שלי' }];
-        if (can('add_recommendation') || can('search_recommendations')) tiles.push({ v: 'recommendations', i: '💬', l: 'המלצות' });
-        tiles.push({ v: 'my-profile', i: '🪪', l: 'הפרופיל שלי' }, { v: 'profile', i: '⚙️', l: 'הגדרות' });
+        const tiles = [{ v: 'questionnaire', i: '📝', l: this.t('desk_my_questionnaire') }];
+        if (can('add_recommendation') || can('search_recommendations')) tiles.push({ v: 'recommendations', i: '💬', l: this.t('part_recommendations') });
+        tiles.push({ v: 'profile', i: '🪪', l: this.t('desk_my_profile') });
         document.getElementById('contentContainer').innerHTML = `
             <div class="card">
                 <h2>${this.t('nav_candidate_desk')}</h2>
@@ -1806,38 +2020,364 @@ class Dashboard {
                     ${tiles.map(t => `<div onclick="dashboard.switchView('${t.v}')" style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.2rem; text-align:center;"><div style="font-size:2rem;">${t.i}</div><div style="font-weight:700; margin-top:.4rem;">${t.l}</div></div>`).join('')}
                 </div>
                 ${(can('suggest_to_admin') || can('contact_management')) ? `
-                <h3>📨 צור קשר עם ההנהלה</h3>
+                <h3>${this.t('msg_contact_title2')}</h3>
                 <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px;">
                     <input type="hidden" id="msgKind" value="contact">
-                    <input id="msgSubject" placeholder="נושא" style="width:100%; margin-bottom:.4rem;">
-                    <textarea id="msgBody" rows="3" placeholder="תוכן" style="width:100%;"></textarea>
-                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">שליחה</button>
+                    <input id="msgSubject" placeholder="${this.t('msg_subject')}" style="width:100%; margin-bottom:.4rem;">
+                    <textarea id="msgBody" rows="3" placeholder="${this.t('content_word')}" style="width:100%;"></textarea>
+                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${this.t('msg_send')}</button>
                     <div id="msgSendMsg"></div>
                 </div>` : ''}
             </div>`;
     }
 
+    // ===== #7 Contact us (candidate self-service) =====
+    showContactView() {
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${this.t('nav_contact')}</h2>
+                <p style="color:#555;">${this.t('msg_contact_title2')}</p>
+                <div style="background:#f9fafb;border:1px solid #eee;padding:1rem;border-radius:8px;max-width:640px;">
+                    <input type="hidden" id="msgKind" value="contact">
+                    <input id="msgSubject" placeholder="${this.t('msg_subject')}" style="width:100%;margin-bottom:.4rem;">
+                    <textarea id="msgBody" rows="4" placeholder="${this.t('content_word')}" style="width:100%;"></textarea>
+                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${this.t('msg_send')}</button>
+                    <div id="msgSendMsg"></div>
+                </div>
+            </div>`;
+    }
+
+    // ===== #8 My relatives (candidate self-service) =====
+    async showMyRelatives() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>${this.t('loading_short')}</p>`;
+        let relatives = [];
+        try {
+            const r = await fetch('/api/candidates/me', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (r.ok) { const c = await r.json(); relatives = c.relatives || []; }
+        } catch {}
+        this._renderMyRelatives(relatives);
+    }
+
+    _relationLabel(key) {
+        const map = { sibling: 'relm_rt_sibling', cousin: 'relm_rt_cousin', uncle: 'relm_rt_uncle', divorcee: 'relm_rt_divorcee', sibling_divorcee: 'relm_rt_sibling_divorcee', other: 'relm_rt_other' };
+        return map[key] ? this.t(map[key]) : (key || '');
+    }
+
+    _renderMyRelatives(relatives) {
+        const cc = document.getElementById('contentContainer');
+        const T = (k) => this.t(k);
+        const esc = (s) => this._esc(s);
+        const isMain = auth.getUser().userType === 'main_admin';
+        const relOpts = ['sibling', 'cousin', 'uncle', 'divorcee', 'sibling_divorcee', 'other']
+            .map(k => `<option value="${k}">${this._relationLabel(k)}</option>`).join('');
+        const rows = relatives.length ? relatives.map(r => `
+            <div style="display:flex;justify-content:space-between;align-items:center;border:1px solid ${r.forbiddenMarriage ? '#fecaca' : '#eee'};background:${r.forbiddenMarriage ? '#fef2f2' : '#fff'};border-radius:8px;padding:.5rem .7rem;margin-bottom:.4rem;">
+                <span>${esc(r.firstName)} ${esc(r.lastName)} ${r.relationType ? `<small style="color:#888;">· ${this._relationLabel(r.relationType)}</small>` : ''}
+                    ${r.forbiddenMarriage ? `<strong style="color:#dc2626;margin-right:.4rem;">⛔ ${T('relm_forbidden')}</strong>` : ''}</span>
+                <span style="display:flex;gap:.4rem;">
+                    ${r.forbiddenMarriage
+                ? (isMain ? `<button class="btn-secondary" style="font-size:.8rem;background:#f59e0b;color:#fff;" onclick="dashboard.myRelUnmark('${r.relativeId}')">${T('rel_unmark_forbidden')}</button>` : `<small style="color:#999;">${T('relm_unmark_only_admin')}</small>`)
+                : `<button class="btn-secondary" style="font-size:.8rem;background:#dc2626;color:#fff;" onclick="dashboard.myRelMarkForbidden('${r.relativeId}')">${T('relm_mark_forbidden')}</button>`}
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.myRelDelete('${r.relativeId}',${!!r.forbiddenMarriage})">🗑️</button>
+                </span>
+            </div>`).join('') : `<p style="color:#888;">${T('relm_none')}</p>`;
+
+        cc.innerHTML = `
+            <div class="card">
+                <h2>${T('nav_relatives')}</h2>
+                <p style="color:#555;">${T('relm_intro')}</p>
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;">${T('relm_search_title')}</h3>
+                <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:.5rem;align-items:end;">
+                    <div><label style="font-size:.85rem;">${T('relm_first')}</label><input id="relSearchFirst" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">${T('relm_last')}</label><input id="relSearchLast" style="width:100%;"></div>
+                    <button class="btn-secondary" onclick="dashboard.myRelSearch()">${T('relm_search')}</button>
+                </div>
+                <div id="relSearchResults" style="margin-top:.5rem;"></div>
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.2rem;">${T('relm_add_manual')}</h3>
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.5rem;">
+                    <div><label style="font-size:.85rem;">${T('relm_first')}</label><input id="relAddFirst" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">${T('relm_last')}</label><input id="relAddLast" style="width:100%;"></div>
+                    <div><label style="font-size:.85rem;">${T('relm_relation')}</label><select id="relAddRelation" style="width:100%;">${relOpts}</select></div>
+                </div>
+                <label style="display:inline-flex;align-items:center;gap:.4rem;margin:.5rem 0;"><input type="checkbox" id="relAddForbidden"> ${T('relm_mark_forbidden')}</label><br>
+                <button class="btn-primary" onclick="dashboard.myRelAdd()">${T('relm_add_manual')}</button>
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.5rem;">${T('relm_my_list')}</h3>
+                ${rows}
+                <div id="relMsg" style="margin-top:.6rem;"></div>
+            </div>`;
+    }
+
+    async myRelSearch() {
+        const first = document.getElementById('relSearchFirst')?.value.trim() || '';
+        const last = document.getElementById('relSearchLast')?.value.trim() || '';
+        const box = document.getElementById('relSearchResults');
+        if (!first && !last) { box.innerHTML = ''; return; }
+        try {
+            const r = await fetch('/api/candidates/me/relatives/search', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ firstName: first, lastName: last }) });
+            const d = await r.json();
+            this._relSearchCache = d.results || [];
+            box.innerHTML = this._relSearchCache.length
+                ? this._relSearchCache.map((p, i) => `<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid #eee;border-radius:6px;padding:.4rem .6rem;margin-bottom:.3rem;"><span>${this._esc(p.firstName)} ${this._esc(p.lastName)}</span><button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.myRelAddFromSearch(${i})">${this.t('rel_is_relative')}</button></div>`).join('')
+                : `<p style="color:#888;">${this.t('ps_no_results')}</p>`;
+        } catch (e) { box.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    async myRelAddFromSearch(idx) {
+        const p = (this._relSearchCache || [])[idx]; if (!p) return;
+        await this._myRelAction('/api/candidates/me/relatives', 'POST', { firstName: p.firstName, lastName: p.lastName, gender: p.gender, matchedCandidateId: p.candidateId, confirmedRelative: true });
+    }
+    async myRelAdd() {
+        const body = {
+            firstName: document.getElementById('relAddFirst')?.value.trim() || '',
+            lastName: document.getElementById('relAddLast')?.value.trim() || '',
+            relationType: document.getElementById('relAddRelation')?.value || '',
+            forbiddenMarriage: document.getElementById('relAddForbidden')?.checked || false,
+        };
+        if (!body.firstName && !body.lastName) { this.showMessage(this.t('relm_first'), 'error', 'relMsg'); return; }
+        await this._myRelAction('/api/candidates/me/relatives', 'POST', body);
+    }
+    async myRelMarkForbidden(id) { await this._myRelAction(`/api/candidates/me/relatives/${id}`, 'PUT', { forbiddenMarriage: true }); }
+    async myRelUnmark(id) { await this._myRelAction(`/api/candidates/me/relatives/${id}`, 'PUT', { forbiddenMarriage: false }); }
+    async myRelDelete(id, forbidden) {
+        if (forbidden && auth.getUser().userType !== 'main_admin') { this.showMessage(this.t('relm_unmark_only_admin'), 'error', 'relMsg'); return; }
+        if (!confirm(this.t('relm_confirm_delete'))) return;
+        await this._myRelAction(`/api/candidates/me/relatives/${id}`, 'DELETE');
+    }
+    async _myRelAction(url, method, body) {
+        try {
+            const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: body ? JSON.stringify(body) : undefined });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showMyRelatives();
+        } catch (e) { this.showMessage(e.message, 'error', 'relMsg'); }
+    }
+
+    // ===== #6 Profile settings: who can view my profile + view requests =====
+    async showProfileSettings() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>${this.t('loading_short')}</p>`;
+        const auth_h = { 'Authorization': `Bearer ${auth.getToken()}` };
+        let data = { asOwner: [], asViewer: [] };
+        let fv = { resolved: {}, overrides: {}, usesDefaults: true };
+        let myCand = null;
+        try {
+            const [r, fr, cr] = await Promise.all([
+                fetch('/api/profile-access/me', { headers: auth_h }),
+                fetch('/api/candidates/me/field-visibility', { headers: auth_h }),
+                fetch('/api/candidates/me', { headers: auth_h }),
+            ]);
+            if (r.ok) data = await r.json();
+            if (fr.ok) fv = await fr.json();
+            if (cr.ok) myCand = await cr.json();
+        } catch {}
+        this._myCandidateId = (myCand && myCand.candidateId) || null;
+        const companions = (myCand && myCand.companions) || [];
+        const T = (k) => this.t(k);
+        const esc = (s) => this._esc(s);
+        // Companion (sub-account) approval — only the candidate consents.
+        const compRows = companions.length ? companions.map(c => {
+            const pending = (c.approvalStatus || 'pending') !== 'approved';
+            return `<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid ${pending ? '#fde68a' : '#eee'};background:${pending ? '#fffbeb' : '#fff'};border-radius:8px;padding:.5rem .7rem;margin-bottom:.4rem;">
+                <span>${esc(c.firstName)} <small style="color:#888;">${esc(c.relation)} · ${esc(c.username)}</small> ${pending ? `<span style="color:#d97706;font-size:.75rem;">⏳ ${T('comp_status_pending')}</span>` : `<span style="color:#059669;font-size:.75rem;">✅ ${T('comp_status_approved')}</span>`}</span>
+                <span style="display:flex;gap:.4rem;">
+                    ${pending ? `<button class="btn-secondary" style="font-size:.8rem;background:#059669;color:#fff;" onclick="dashboard.myApproveCompanion('${c.companionId}')">${T('comp_approve')}</button>` : ''}
+                    <button class="btn-secondary" style="font-size:.8rem;background:#dc2626;color:#fff;" onclick="dashboard.myRemoveCompanion('${c.companionId}')">${T('comp_remove')}</button>
+                </span>
+            </div>`;
+        }).join('') : `<p style="color:#888;">${T('comp_none')}</p>`;
+        const compSection = this._myCandidateId ? `
+            <h3 style="color:#764ba2;border-bottom:1px solid #eee;">${T('comp_my_title')}</h3>
+            <p style="font-size:.85rem;color:#888;">${T('comp_my_intro')}</p>
+            ${compRows}
+            <details style="margin-top:.5rem;"><summary style="cursor:pointer;color:#667eea;font-size:.85rem;">${T('comp_add')}</summary>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem;margin-top:.5rem;max-width:520px;">
+                    <input id="myCompFirst" placeholder="${T('comp_firstname')}">
+                    <input id="myCompRelation" placeholder="${T('comp_relation_ph')}">
+                    <input id="myCompUsername" placeholder="${T('comp_username')} (English)">
+                    <input id="myCompId" placeholder="${T('comp_idnumber')}">
+                </div>
+                <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.myAddCompanion()">${T('comp_add')}</button>
+                <div id="myCompMsg"></div>
+            </details>` : '';
+
+        // Section A — which of my profile fields are public / private / medical
+        const fvResolved = fv.resolved || {};
+        const fvOverrides = fv.overrides || {};
+        const fieldRows = this.getFieldVisibilityCatalog().map(f => {
+            const val = fvResolved[f.key] || 'private';
+            const isOv = fvOverrides && f.key in fvOverrides;
+            return `<tr style="${isOv ? 'background:#fef3c7;' : ''}">
+                <td style="padding:.4rem .6rem;">${f.label}</td>
+                <td style="padding:.4rem .6rem;">
+                    <select data-fvfield="${f.key}" style="padding:.35rem;border-radius:4px;border:1px solid #ccc;">
+                        <option value="public" ${val === 'public' ? 'selected' : ''}>${T('fv_public')}</option>
+                        <option value="private" ${val === 'private' ? 'selected' : ''}>${T('fv_private')}</option>
+                        <option value="medical" ${val === 'medical' ? 'selected' : ''}>${T('fv_medical')}</option>
+                    </select>
+                </td></tr>`;
+        }).join('');
+        const granted = (data.asOwner || []).filter(o => o.status === 'granted');
+        const incoming = (data.asOwner || []).filter(o => o.status === 'pending');
+        const myReq = data.asViewer || [];
+        const statusBadge = (s) => s === 'granted'
+            ? `<span style="color:#059669;font-weight:600;">${T('ps_status_granted')}</span>`
+            : `<span style="color:#d97706;font-weight:600;">${T('ps_status_pending')}</span>`;
+
+        const grantedRows = granted.length ? granted.map(o => `
+            <div style="display:flex;justify-content:space-between;align-items:center;border:1px solid #eee;border-radius:8px;padding:.5rem .7rem;margin-bottom:.4rem;">
+                <span>${esc(o.otherName)} <small style="color:#888;">(${esc(o.otherUsername)})</small></span>
+                <button class="btn-secondary" style="font-size:.8rem;background:#dc2626;color:#fff;" onclick="dashboard.paDelete('${o.id}')">${T('ps_revoke')}</button>
+            </div>`).join('') : `<p style="color:#888;">${T('ps_none_grants')}</p>`;
+
+        const incomingRows = incoming.length ? incoming.map(o => `
+            <div style="display:flex;justify-content:space-between;align-items:center;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:.5rem .7rem;margin-bottom:.4rem;">
+                <span>${esc(o.otherName)} <small style="color:#888;">(${esc(o.otherUsername)})</small></span>
+                <span style="display:flex;gap:.4rem;">
+                    <button class="btn-secondary" style="font-size:.8rem;background:#059669;color:#fff;" onclick="dashboard.paApprove('${o.id}')">${T('ps_approve')}</button>
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.paDelete('${o.id}')">${T('ps_decline')}</button>
+                </span>
+            </div>`).join('') : `<p style="color:#888;">${T('ps_none_incoming')}</p>`;
+
+        const myReqRows = myReq.length ? myReq.map(o => `
+            <div style="display:flex;justify-content:space-between;align-items:center;border:1px solid #eee;border-radius:8px;padding:.5rem .7rem;margin-bottom:.4rem;">
+                <span>${esc(o.otherName)} <small style="color:#888;">(${esc(o.otherUsername)})</small> · ${statusBadge(o.status)}</span>
+                <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.paDelete('${o.id}')">${o.status === 'pending' ? T('ps_cancel_req') : T('ps_revoke')}</button>
+            </div>`).join('') : `<p style="color:#888;">${T('ps_none_viewer')}</p>`;
+
+        cc.innerHTML = `
+            <div class="card">
+                <h2>${T('nav_profile_settings')}</h2>
+                <p style="color:#555;">${T('ps_intro')}</p>
+
+                ${compSection}
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;">${T('ps_fields_title')}</h3>
+                <p style="font-size:.85rem;color:#888;">${T('ps_fields_intro')}</p>
+                <table style="width:100%;max-width:520px;border-collapse:collapse;background:#f9fafb;border-radius:5px;">
+                    <thead><tr style="background:#e5e7eb;"><th style="padding:.4rem .6rem;text-align:right;">${T('field_word')}</th><th style="padding:.4rem .6rem;text-align:right;">${T('vis_word')}</th></tr></thead>
+                    <tbody>${fieldRows}</tbody>
+                </table>
+                <div style="margin-top:.6rem;">
+                    <button class="btn-primary" onclick="dashboard.saveMyFieldVisibility()">${T('fvo_save')}</button>
+                    ${!fv.usesDefaults ? `<button class="btn-secondary" style="margin-right:.4rem;background:#f59e0b;color:#fff;" onclick="dashboard.resetMyFieldVisibility()">${T('reset_to_default')}</button>` : ''}
+                </div>
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.5rem;">${T('ps_grant_title')}</h3>
+                <p style="font-size:.85rem;color:#888;">${T('ps_grant_hint')}</p>
+                ${this._userSearchHtml('paGrant', 'paGrantPick')}
+                <button class="btn-primary" style="margin-top:.5rem;" onclick="dashboard.paGrant()">${T('ps_grant_btn')}</button>
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.5rem;">${T('ps_who_can_view')}</h3>
+                ${grantedRows}
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.5rem;">${T('ps_incoming')}</h3>
+                ${incomingRows}
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.5rem;">${T('ps_request_title')}</h3>
+                ${this._userSearchHtml('paReq', 'paReqPick')}
+                <button class="btn-primary" style="margin-top:.5rem;" onclick="dashboard.paRequest()">${T('ps_request_title')}</button>
+
+                <h3 style="color:#764ba2;border-bottom:1px solid #eee;margin-top:1.5rem;">${T('ps_my_requests')}</h3>
+                ${myReqRows}
+                <div id="paMsg" style="margin-top:.6rem;"></div>
+            </div>`;
+    }
+
+    _userSearchHtml(prefix, hiddenId) {
+        return `
+            <input type="hidden" id="${hiddenId}" value="">
+            <input id="${prefix}Q" placeholder="${this.t('ps_search_user')}" style="width:100%;max-width:420px;"
+                   oninput="dashboard.paLookup('${prefix}','${hiddenId}')" autocomplete="off">
+            <div id="${prefix}Results" style="max-width:420px;"></div>`;
+    }
+
+    async paLookup(prefix, hiddenId) {
+        const q = (document.getElementById(prefix + 'Q')?.value || '').trim();
+        const box = document.getElementById(prefix + 'Results');
+        if (document.getElementById(hiddenId)) document.getElementById(hiddenId).value = '';
+        if (q.length < 2) { box.innerHTML = ''; return; }
+        try {
+            const r = await fetch('/api/users/lookup?q=' + encodeURIComponent(q), { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const d = await r.json();
+            this._paCache = this._paCache || {};
+            this._paCache[prefix] = d.results || [];
+            box.innerHTML = this._paCache[prefix].length
+                ? this._paCache[prefix].map((u, i) => `<div onclick="dashboard.paPick('${prefix}','${hiddenId}',${i})" style="cursor:pointer;padding:.35rem .6rem;border:1px solid #eee;border-top:none;background:#fff;">${this._esc(u.name)} <small style="color:#888;">(${this._esc(u.username)})</small></div>`).join('')
+                : `<div style="padding:.35rem .6rem;color:#888;">${this.t('ps_no_results')}</div>`;
+        } catch {}
+    }
+
+    paPick(prefix, hiddenId, idx) {
+        const u = (this._paCache?.[prefix] || [])[idx];
+        if (!u) return;
+        document.getElementById(hiddenId).value = u.userId;
+        document.getElementById(prefix + 'Q').value = `${u.name} (${u.username})`;
+        document.getElementById(prefix + 'Results').innerHTML = '';
+    }
+
+    async paGrant() {
+        const viewerUserId = document.getElementById('paGrantPick')?.value;
+        if (!viewerUserId) { this.showMessage(this.t('ps_pick_user'), 'error', 'paMsg'); return; }
+        await this._paAction('/api/profile-access/grant', 'POST', { viewerUserId });
+    }
+    async paRequest() {
+        const ownerUserId = document.getElementById('paReqPick')?.value;
+        if (!ownerUserId) { this.showMessage(this.t('ps_pick_user'), 'error', 'paMsg'); return; }
+        await this._paAction('/api/profile-access/request', 'POST', { ownerUserId });
+    }
+    async paApprove(id) { await this._paAction(`/api/profile-access/${id}/approve`, 'POST'); }
+    async paDelete(id) { await this._paAction(`/api/profile-access/${id}`, 'DELETE'); }
+    async _paAction(url, method, body) {
+        try {
+            const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: body ? JSON.stringify(body) : undefined });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showProfileSettings();
+        } catch (e) { this.showMessage(e.message, 'error', 'paMsg'); }
+    }
+
+    async saveMyFieldVisibility() {
+        const visibility = {};
+        document.querySelectorAll('#contentContainer select[data-fvfield]').forEach(s => { visibility[s.dataset.fvfield] = s.value; });
+        await this._myFvAction({ fieldVisibility: visibility });
+    }
+    async resetMyFieldVisibility() {
+        await this._myFvAction({ fieldVisibility: null });
+    }
+    async _myFvAction(body) {
+        try {
+            const r = await fetch('/api/candidates/me/field-visibility', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showProfileSettings();
+        } catch (e) { this.showMessage(e.message, 'error', 'paMsg'); }
+    }
+
     async showAdminMessagesView() {
-        document.getElementById('contentContainer').innerHTML = `<div class="card"><h2>${this.t('nav_admin_messages')}</h2><div id="msgList"><p>📋 טוען…</p></div></div>`;
+        document.getElementById('contentContainer').innerHTML = `<div class="card"><h2>${this.t('nav_admin_messages')}</h2><div id="msgList"><p>${this.t('loading_short')}</p></div></div>`;
         try {
             const res = await fetch('/api/admin-messages', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
-            const kindL = { suggestion: '💡 הצעה', contact: '✉️ הודעה', question_suggestion: '❓ הצעת שאלה' };
+            const kindL = { suggestion: this.t('msg_kind_suggestion_badge'), contact: this.t('msg_kind_contact_badge'), question_suggestion: this.t('msg_kind_question_badge') };
             document.getElementById('msgList').innerHTML = (data.messages || []).map(m => `
                 <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.5rem; ${m.status === 'handled' ? 'opacity:.6;' : ''}">
                     <div style="display:flex; justify-content:space-between; gap:.5rem;">
-                        <strong>${kindL[m.kind] || m.kind} · ${this._esc(m.subject) || '(ללא נושא)'}</strong>
-                        <small style="color:#888;">${this._esc(m.fromName)} · ${new Date(m.createdAt).toLocaleString('he-IL')}</small>
+                        <strong>${kindL[m.kind] || m.kind} · ${this._esc(m.subject) || this.t('rec_no_topic')}</strong>
+                        <small style="color:#888;">${this._esc(m.fromName)} · ${new Date(m.createdAt).toLocaleString(this._locale())}</small>
                     </div>
                     <div style="margin:.3rem 0; white-space:pre-wrap;">${this._esc(m.body)}</div>
-                    ${data.isAdmin ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.toggleMessageHandled('${m.messageId}')">${m.status === 'handled' ? '↩️ פתח מחדש' : '✅ סמן כטופל'}</button>` : ''}
-                </div>`).join('') || '<p style="color:#888;">אין פניות.</p>';
+                    ${data.isAdmin ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.toggleMessageHandled('${m.messageId}')">${m.status === 'handled' ? this.t('msg_reopen') : this.t('msg_mark_handled')}</button>` : ''}
+                </div>`).join('') || `<p style="color:#888;">${this.t('msg_none')}</p>`;
         } catch (e) { document.getElementById('msgList').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
     async toggleMessageHandled(id) {
         try {
             const res = await fetch(`/api/admin-messages/${id}/handled`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
-            if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
+            if (!res.ok) throw new Error((await res.json()).error || this.t('err_generic'));
             this.showAdminMessagesView();
         } catch (e) { alert('❌ ' + e.message); }
     }
@@ -1849,47 +2389,48 @@ class Dashboard {
         let comms = [];
         try { comms = (await (await fetch('/api/communities', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).communities || []; } catch {}
         this._commCache = comms;
-        const PARTS = [['users', 'משתמשים'], ['questions', 'מכין השאלות'], ['questionnaire', 'שאלון'], ['recommendations', 'המלצות'], ['matching', 'התאמות'], ['desks', 'שולחנות עבודה'], ['settings', 'הגדרות']];
-        const ruleLabel = { community_first: 'קודם בקהילה ואז כללי', community_only: 'רק בתוך הקהילה', global: 'מרחב כללי' };
+        const T = (k) => this.t(k);
+        const PARTS = [['users', T('part_users')], ['questions', T('part_questions')], ['questionnaire', T('part_questionnaire')], ['recommendations', T('part_recommendations')], ['matching', T('part_matching')], ['desks', T('part_desks')], ['settings', T('part_settings')]];
+        const ruleLabel = { community_first: T('comm_rule_first'), community_only: T('comm_rule_only'), global: T('comm_rule_global') };
         const list = comms.map(c => `
             <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.5rem;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <strong>${this._esc(c.name)}</strong> <small style="color:#888;">${c.kind === 'rabbinical' ? '📜 רבני' : '🏘️ קהילה'}</small>
+                    <strong>${this._esc(c.name)}</strong> <small style="color:#888;">${c.kind === 'rabbinical' ? T('comm_badge_rabbinical') : T('comm_badge_community')}</small>
                 </div>
                 ${c.description ? `<div style="color:#777; font-size:.85rem;">${this._esc(c.description)}</div>` : ''}
-                <div style="color:#555; font-size:.85rem; margin-top:.2rem;">כלל התאמה: ${ruleLabel[c.settings && c.settings.matchingRule] || '—'} · מערכות פעילות: ${((c.settings && c.settings.enabledParts) || []).length}</div>
+                <div style="color:#555; font-size:.85rem; margin-top:.2rem;">${T('comm_rule')}: ${ruleLabel[c.settings && c.settings.matchingRule] || '—'} · ${T('comm_active_systems')}: ${((c.settings && c.settings.enabledParts) || []).length}</div>
                 <div style="margin-top:.5rem; display:flex; gap:.4rem;">
-                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editCommunity('${c.id}')">✏️ עריכה</button>
-                    <button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteCommunity('${c.id}')">🗑️ מחיקה</button>
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editCommunity('${c.id}')">✏️ ${T('btn_edit')}</button>
+                    <button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteCommunity('${c.id}')">🗑️ ${T('btn_delete')}</button>
                 </div>
             </div>`).join('');
         const partsChecks = PARTS.map(([k, l]) => `<label style="display:inline-flex; align-items:center; gap:.3rem; margin:.2rem .8rem .2rem 0;"><input type="checkbox" class="commPart" value="${k}"> ${l}</label>`).join('');
         cc.innerHTML = `
             <div class="card">
                 <h2>${this.t('nav_communities')}</h2>
-                <p style="color:#555;">כל קהילה מקבלת הגדרות נפרדות. מנהל ראשי מגדיר אילו מערכות פעילות בקהילה וכלל ההתאמה שלה.</p>
+                <p style="color:#555;">${T('comm_intro')}</p>
                 <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin:1rem 0;">
-                    <h3 id="commFormTitle" style="margin-top:0;">➕ קהילה חדשה</h3>
+                    <h3 id="commFormTitle" style="margin-top:0;">${T('comm_new')}</h3>
                     <input type="hidden" id="commEditId" value="">
-                    <div class="form-group"><label>שם הקהילה</label><input id="commName" style="width:100%;"></div>
-                    <div class="form-group"><label>תיאור</label><input id="commDesc" style="width:100%;"></div>
+                    <div class="form-group"><label>${T('comm_name')}</label><input id="commName" style="width:100%;"></div>
+                    <div class="form-group"><label>${T('description')}</label><input id="commDesc" style="width:100%;"></div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:.5rem;">
-                        <div class="form-group"><label>סוג</label><select id="commKind"><option value="community">קהילה</option><option value="rabbinical">שידוכים רבניים</option></select></div>
-                        <div class="form-group"><label>כלל התאמה</label><select id="commRule"><option value="community_first">קודם בקהילה ואז כללי</option><option value="community_only">רק בתוך הקהילה</option><option value="global">מרחב כללי</option></select></div>
+                        <div class="form-group"><label>${T('comm_kind')}</label><select id="commKind"><option value="community">${T('comm_kind_community')}</option><option value="rabbinical">${T('comm_kind_rabbinical')}</option></select></div>
+                        <div class="form-group"><label>${T('comm_rule')}</label><select id="commRule"><option value="community_first">${T('comm_rule_first')}</option><option value="community_only">${T('comm_rule_only')}</option><option value="global">${T('comm_rule_global')}</option></select></div>
                     </div>
-                    <div class="form-group"><label>מערכות פעילות בקהילה</label><div style="margin-top:.3rem;">${partsChecks}</div></div>
-                    <button class="btn-primary" onclick="dashboard.saveCommunity()">💾 שמירה</button>
-                    <button class="btn-secondary" onclick="dashboard.showCommunitiesView()">ניקוי</button>
+                    <div class="form-group"><label>${T('comm_enabled_parts')}</label><div style="margin-top:.3rem;">${partsChecks}</div></div>
+                    <button class="btn-primary" onclick="dashboard.saveCommunity()">${T('comm_save')}</button>
+                    <button class="btn-secondary" onclick="dashboard.showCommunitiesView()">${T('comm_clear')}</button>
                     <div id="commMsg" style="margin-top:.5rem;"></div>
                 </div>
-                <h3>קהילות קיימות (${comms.length})</h3>
-                ${list || '<p style="color:#888;">אין קהילות עדיין.</p>'}
+                <h3>${T('comm_existing')} (${comms.length})</h3>
+                ${list || `<p style="color:#888;">${T('comm_none')}</p>`}
             </div>`;
     }
 
     editCommunity(id) {
         const c = (this._commCache || []).find(x => x.id === id); if (!c) return;
-        document.getElementById('commFormTitle').textContent = '✏️ עריכת קהילה: ' + c.name;
+        document.getElementById('commFormTitle').textContent = this.t('comm_edit_title') + c.name;
         document.getElementById('commEditId').value = c.id;
         document.getElementById('commName').value = c.name;
         document.getElementById('commDesc').value = c.description || '';
@@ -1903,7 +2444,7 @@ class Dashboard {
     async saveCommunity() {
         const id = document.getElementById('commEditId').value;
         const name = document.getElementById('commName').value.trim();
-        if (!name) { this.showMessage('חובה למלא שם קהילה', 'error', 'commMsg'); return; }
+        if (!name) { this.showMessage(this.t('comm_name_required'), 'error', 'commMsg'); return; }
         const body = {
             name, description: document.getElementById('commDesc').value.trim(),
             kind: document.getElementById('commKind').value,
@@ -1912,106 +2453,112 @@ class Dashboard {
         try {
             const url = id ? `/api/communities/${id}` : '/api/communities';
             const res = await fetch(url, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showCommunitiesView();
         } catch (e) { this.showMessage(e.message, 'error', 'commMsg'); }
     }
 
     async deleteCommunity(id) {
         const c = (this._commCache || []).find(x => x.id === id);
-        if (!confirm(`למחוק את הקהילה "${c ? c.name : id}"? המשתמשים ינותקו ממנה.`)) return;
+        if (!confirm(this.t('comm_delete_pre') + `"${c ? c.name : id}"` + this.t('comm_delete_post'))) return;
         try {
             const res = await fetch(`/api/communities/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showCommunitiesView();
         } catch (e) { alert('❌ ' + e.message); }
     }
 
-    showCreateUserForm() {
+    async showCreateUserForm() {
         const contentContainer = document.getElementById('contentContainer');
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
+
+        // Optional permissions section — load the catalog, grouped by category.
+        let permsHtml = '';
+        try {
+            const res = await fetch('/api/permissions', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (res.ok) {
+                const { permissions, categories } = await res.json();
+                const byCat = {};
+                permissions.forEach(p => { (byCat[p.category] = byCat[p.category] || []).push(p); });
+                permsHtml = Object.keys(byCat).map(cat => `
+                    <div style="grid-column:1/-1; margin:.6rem 0 .15rem; font-weight:700; color:#764ba2; border-bottom:1px solid #eee;">${categories[cat] || cat}</div>
+                    ${byCat[cat].map(p => `
+                        <label style="display:flex; align-items:center; gap:.4rem; padding:.25rem 0;">
+                            <input type="checkbox" class="nuPerm" value="${p.key}" style="width:16px; height:16px;">
+                            <span>${this._esc(p.label)}</span>
+                        </label>`).join('')}
+                `).join('');
+            }
+        } catch {}
+
         contentContainer.innerHTML = `
             <div class="card">
-                <h2>➕ יצירת משתמש חדש</h2>
+                <h2>${this.t('cu_title')}</h2>
                 <form id="createUserForm">
                     <div class="form-group">
-                        <label>שם משתמש (אותיות אנגליות ומספרים בלבד)</label>
+                        <label>${this.t('cu_username_label')}</label>
                         <div style="display:flex; gap:0.5rem; align-items:center;">
-                            <input type="text" id="newUsername" placeholder="לדוגמא: MosheCohen1" required pattern="^[A-Za-z][A-Za-z0-9]{2,}$" style="flex:1;">
-                            <button type="button" class="btn-secondary" onclick="dashboard.checkUsernameAvailability()" style="padding:0.4rem 0.8rem; font-size:0.85rem;">🔍 בדוק זמינות</button>
+                            <input type="text" id="newUsername" placeholder="${this.t('cu_username_ph')}" required pattern="^[A-Za-z][A-Za-z0-9]{2,}$" style="flex:1;">
+                            <button type="button" class="btn-secondary" onclick="dashboard.checkUsernameAvailability()" style="padding:0.4rem 0.8rem; font-size:0.85rem;">${this.t('cu_check_avail')}</button>
                         </div>
                         <div id="usernameStatus" style="margin-top:0.3rem; font-size:0.85rem;"></div>
                     </div>
                     <div class="form-group">
-                        <label>מספר זיהוי (ת.ז. / מספר אחר — ישמש כסיסמא ראשונית)</label>
-                        <input type="text" id="newUserIdNumber" placeholder="מספר זיהוי" required>
+                        <label>${this.t('cu_idnum_label')}</label>
+                        <input type="text" id="newUserIdNumber" placeholder="${this.t('cu_idnum_ph')}" required>
                     </div>
                     <div class="form-group">
-                        <label>דוא"ל</label>
-                        <input type="email" id="newUserEmail" placeholder="דוא"ל" required>
+                        <label>${this.t('email')}</label>
+                        <input type="email" id="newUserEmail" placeholder="${this.t('email')}" required>
                     </div>
                     <div class="form-group">
-                        <label>תפקיד</label>
+                        <label>${this.t('role')}</label>
                         <select id="newUserType" required>
-                            <option value="">בחר תפקיד</option>
-                            <option value="main_admin">מנהל מערכת ראשי</option>
-                            <option value="admin">מנהל מערכת כללי</option>
-                            <option value="community_admin">מנהל קהילה ראשי</option>
-                            <option value="community_support">מנהל קהילה תומך</option>
-                            <option value="matchmaker">שדכן</option>
-                            <option value="medical_expert">יועץ רפואי</option>
-                            <option value="medical_matchmaker">שדכן רפואי</option>
-                            <option value="recommender">ממליץ</option>
-                            <option value="candidate">מועמד</option>
-                            <option value="parent">הורה</option>
-                            <option value="senior_matchmaker">שדכן בכיר</option>
-                            <option value="rabbinical_matchmaker">שדכן רבני</option>
+                            <option value="">${this.t('cu_pick_role')}</option>
+                            <option value="main_admin">${this.t('ut_main_admin')}</option>
+                            <option value="admin">${this.t('ut_admin')}</option>
+                            <option value="community_admin">${this.t('ut_community_admin')}</option>
+                            <option value="community_support">${this.t('ut_community_support')}</option>
+                            <option value="matchmaker">${this.t('ut_matchmaker')}</option>
+                            <option value="medical_expert">${this.t('ut_medical_expert')}</option>
+                            <option value="medical_matchmaker">${this.t('ut_medical_matchmaker')}</option>
+                            <option value="recommender">${this.t('ut_recommender')}</option>
+                            <option value="candidate">${this.t('ut_candidate')}</option>
+                            <option value="parent">${this.t('ut_parent')}</option>
+                            <option value="senior_matchmaker">${this.t('ut_senior_matchmaker')}</option>
+                            <option value="rabbinical_matchmaker">${this.t('ut_rabbinical_matchmaker')}</option>
                         </select>
                     </div>
 
-                    <h3 style="margin:1.4rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">פרטים אישיים</h3>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem;">
-                        <div class="form-group"><label>תואר לפני השם</label><select id="nuTitleBefore"><option value="">—</option><option>הבה"ח</option><option>הב'</option><option>הרב</option><option>הרה"ג</option><option>הרה"צ</option><option>האדמו"ר</option><option>הר"ר</option><option>מר</option><option>גב'</option></select></div>
-                        <div class="form-group"><label>תואר אחרי השם המלא</label><select id="nuTitleAfter"><option value="">—</option><option>ני"ו</option><option>הי"ו</option><option>שליט"א</option><option>ז"ל</option><option>זצ"ל</option></select></div>
-                        <div class="form-group"><label>שם פרטי</label><input type="text" id="nuFirstName"></div>
-                        <div class="form-group"><label>שם משפחה</label><input type="text" id="nuLastName"></div>
-                        <div class="form-group"><label>שם האב</label><input type="text" id="nuFatherName"></div>
-                        <div class="form-group"><label>שם האם</label><input type="text" id="nuMotherName"></div>
-                        <div class="form-group"><label>שם נעורים של האם</label><input type="text" id="nuMotherMaiden"></div>
-                        <div class="form-group"><label>עיסוק</label><input type="text" id="nuOccupation"></div>
-                        <div class="form-group"><label>מין</label><select id="nuGender"><option value="">—</option><option value="male">זכר</option><option value="female">נקבה</option></select></div>
-                        <div class="form-group"><label>מצב אישי</label><select id="nuMarital"><option value="">—</option><option>רווק/ה</option><option>גרוש/ה</option><option>אלמן/ה</option><option>פרוד/ה</option><option>נשוי/ה</option></select></div>
+                        <div class="form-group"><label>${this.t('pf_firstName')}</label><input type="text" id="nuFirstName"></div>
+                        <div class="form-group"><label>${this.t('pf_lastName')}</label><input type="text" id="nuLastName"></div>
+                        <div class="form-group"><label>${this.t('phone')}</label><input type="text" id="nuHomePhone" style="direction:ltr;"></div>
+                        <div class="form-group"><label>${this.t('pf_cellPhone')}</label><input type="text" id="nuCell" style="direction:ltr;"></div>
+                    </div>
+                    <p style="color:#888; font-size:.8rem; margin:.1rem 0 .6rem;">${this.t('cu_phone_same_hint')}</p>
+
+                    <div style="display:flex; gap:1.5rem; margin:.5rem 0 1rem; flex-wrap:wrap;">
+                        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="nuMedical"> ${this.t('cu_mark_medical')}</label>
+                        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="nuRabbinical"> ${this.t('cu_mark_rabbinical')}</label>
                     </div>
 
-                    <h3 style="margin:1.4rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">פרטי קשר</h3>
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem;">
-                        <div class="form-group"><label>טלפון בבית</label><input type="text" id="nuHomePhone" style="direction:ltr;"></div>
-                        <div class="form-group"><label>פלאפון</label><input type="text" id="nuCell" style="direction:ltr;"></div>
-                        <div class="form-group"><label>פלאפון אב</label><input type="text" id="nuFatherCell" style="direction:ltr;"></div>
-                        <div class="form-group"><label>פלאפון אם</label><input type="text" id="nuMotherCell" style="direction:ltr;"></div>
-                        <div class="form-group"><label>איש קשר להצעות</label><input type="text" id="nuOffersContact"></div>
-                        <div class="form-group"><label>איש קשר לנושא הכלכלי</label><input type="text" id="nuFinancialContact"></div>
-                    </div>
-
-                    <h3 style="margin:1.4rem 0 .5rem; color:#764ba2; border-bottom:1px solid #eee; padding-bottom:.2rem;">כתובת</h3>
-                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:.6rem;">
-                        <div class="form-group"><label>עיר</label><input type="text" id="nuCity"></div>
-                        <div class="form-group"><label>כתובת (רחוב)</label><input type="text" id="nuAddress"></div>
-                        <div class="form-group"><label>מספר בניין</label><input type="text" id="nuBuilding"></div>
-                        <div class="form-group"><label>כניסה</label><input type="text" id="nuEntrance"></div>
-                        <div class="form-group"><label>קומה</label><input type="text" id="nuFloor"></div>
-                        <div class="form-group"><label>דירה</label><input type="text" id="nuApartment"></div>
-                    </div>
-
-                    <div style="display:flex; gap:1.5rem; margin:1rem 0; flex-wrap:wrap;">
-                        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="nuMedical"> 🏥 סימון כתיק רפואי</label>
-                        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="nuRabbinical"> 📜 סימון כמועמד רבני</label>
-                    </div>
+                    ${permsHtml ? `
+                    <details style="margin:.5rem 0 1rem; border:1px solid #e5e7eb; border-radius:8px; padding:.5rem .8rem;">
+                        <summary style="cursor:pointer; font-weight:700; color:#764ba2;">${this.t('cu_permissions_title')}</summary>
+                        <p style="color:#888; font-size:.82rem; margin:.4rem 0;">${this.t('cu_permissions_hint')}</p>
+                        <div style="display:flex; gap:.5rem; margin-bottom:.5rem;">
+                            <button type="button" class="btn-secondary" style="font-size:.8rem;" onclick="document.querySelectorAll('.nuPerm').forEach(c=>c.checked=true)">${this.t('perm_select_all')}</button>
+                            <button type="button" class="btn-secondary" style="font-size:.8rem;" onclick="document.querySelectorAll('.nuPerm').forEach(c=>c.checked=false)">${this.t('perm_clear_all')}</button>
+                        </div>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0 1.5rem;">${permsHtml}</div>
+                    </details>` : ''}
 
                     <p style="color: #555; font-size: 0.85rem; background: #fef3c7; padding: 0.75rem; border-radius: 5px; margin-bottom: 1rem;">
-                        ⚠️ הסיסמא הראשונית תהיה מספר הזיהוי. בכניסה הראשונה המשתמש יידרש להחליף סיסמא לסיסמא חזקה. ניתן להוסיף תמונות/מסמכים לאחר יצירת המשתמש.
+                        ${this.t('cu_password_note')}
                     </p>
-                    <button type="submit" class="btn-primary">✅ יצור משתמש</button>
-                    <button type="button" class="btn-secondary" onclick="dashboard.showUsersView()">ביטול</button>
+                    <button type="submit" class="btn-primary">${this.t('cu_submit')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showUsersView()">${this.t('btn_cancel')}</button>
                 </form>
                 <div id="createUserMessage"></div>
             </div>
@@ -2027,28 +2574,25 @@ class Dashboard {
 
             const val = (id) => (document.getElementById(id)?.value || '').trim();
             const chk = (id) => document.getElementById(id)?.checked || false;
+            const home = val('nuHomePhone');
             const cell = val('nuCell');
+            // Only the minimal fields here; the rest are collected in the first-login wizard
+            // and editable later in the profile tab.
             const profile = {
                 idNumber,
-                titleBefore: val('nuTitleBefore'), titleAfter: val('nuTitleAfter'),
                 firstName: val('nuFirstName'), lastName: val('nuLastName'),
-                fatherName: val('nuFatherName'), motherName: val('nuMotherName'),
-                motherMaidenName: val('nuMotherMaiden'),
-                gender: val('nuGender'), maritalStatus: val('nuMarital'), occupation: val('nuOccupation'),
-                homePhone: val('nuHomePhone'), cellPhone: cell, phone: cell,
-                fatherCell: val('nuFatherCell'), motherCell: val('nuMotherCell'),
-                offersContact: val('nuOffersContact'), financialContact: val('nuFinancialContact'),
-                city: val('nuCity'), address: val('nuAddress'), buildingNumber: val('nuBuilding'),
-                entrance: val('nuEntrance'), floor: val('nuFloor'), apartment: val('nuApartment'),
+                homePhone: home, cellPhone: cell, phone: cell || home,
                 isMedicalFile: chk('nuMedical'), isRabbinical: chk('nuRabbinical')
             };
+            // Optional explicit permissions; if none checked, the backend applies role defaults.
+            const permissions = [...document.querySelectorAll('.nuPerm:checked')].map(cb => cb.value);
 
             if (!/^[A-Za-z][A-Za-z0-9]{2,}$/.test(username)) {
-                this.showMessage('שם משתמש חייב להיות באותיות אנגליות (ומספרים), לפחות 3 תווים, ולהתחיל באות', 'error', 'createUserMessage');
+                this.showMessage(this.t('cu_username_invalid'), 'error', 'createUserMessage');
                 return;
             }
             if (!idNumber) {
-                this.showMessage('מספר זיהוי נדרש', 'error', 'createUserMessage');
+                this.showMessage(this.t('cu_idnum_required'), 'error', 'createUserMessage');
                 return;
             }
 
@@ -2064,17 +2608,18 @@ class Dashboard {
                         idNumber,
                         email,
                         userType,
-                        profile
+                        profile,
+                        ...(permissions.length ? { permissions } : {})
                     })
                 });
 
                 const data = await response.json();
 
                 if (!response.ok) {
-                    throw new Error(data.error || 'שגיאה ביצירת משתמש');
+                    throw new Error(data.error || this.t('cu_create_err'));
                 }
 
-                this.showMessage(`משתמש נוצר בהצלחה! הסיסמא הראשונית: ${data.initialPassword || idNumber}`, 'success', 'createUserMessage');
+                this.showMessage(`${this.t('cu_created_pre')}${data.initialPassword || idNumber}`, 'success', 'createUserMessage');
                 setTimeout(() => this.showUsersView(), 1500);
             } catch (error) {
                 this.showMessage(error.message, 'error', 'createUserMessage');
@@ -2085,9 +2630,9 @@ class Dashboard {
     async checkUsernameAvailability() {
         const username = document.getElementById('newUsername').value.trim();
         const status = document.getElementById('usernameStatus');
-        if (!username) { status.innerHTML = '<span style="color:#ef4444;">הזן שם משתמש</span>'; return; }
+        if (!username) { status.innerHTML = `<span style="color:#ef4444;">${this.t('cu_enter_username')}</span>`; return; }
         if (!/^[A-Za-z][A-Za-z0-9]{2,}$/.test(username)) {
-            status.innerHTML = '<span style="color:#ef4444;">שם משתמש חייב להתחיל באות אנגלית, לכלול רק אותיות ומספרים, ולפחות 3 תווים</span>';
+            status.innerHTML = `<span style="color:#ef4444;">${this.t('cu_username_invalid2')}</span>`;
             return;
         }
         try {
@@ -2098,11 +2643,11 @@ class Dashboard {
             });
             const data = await resp.json();
             if (data.available) {
-                status.innerHTML = `<span style="color:#10b981;">✅ שם המשתמש "${username}" פנוי</span>`;
+                status.innerHTML = `<span style="color:#10b981;">✅ ${this.t('cu_username_free_pre')}${username}${this.t('cu_username_free_post')}</span>`;
             } else {
-                status.innerHTML = `<span style="color:#ef4444;">❌ ${data.error || 'שם המשתמש תפוס'}</span>`;
+                status.innerHTML = `<span style="color:#ef4444;">❌ ${data.error || this.t('cu_username_taken')}</span>`;
             }
-        } catch (e) { status.innerHTML = `<span style="color:#ef4444;">❌ שגיאה בבדיקה</span>`; }
+        } catch (e) { status.innerHTML = `<span style="color:#ef4444;">❌ ${this.t('cu_check_err')}</span>`; }
     }
 
     showCategoriesView() {
@@ -2135,7 +2680,7 @@ class Dashboard {
             });
 
             if (!response.ok) {
-                throw new Error('שגיאה בטעינת קטגוריות');
+                throw new Error(this.t('err_load'));
             }
 
             const categories = await response.json();
@@ -2146,18 +2691,22 @@ class Dashboard {
                 return;
             }
 
-            const topLevel = categories.filter(c => !c.parentId);
-            const subsOf = (id) => categories.filter(c => c.parentId === id);
-
-            const renderRow = (c, isSub) => `
-                <tr style="${isSub ? 'background:#fafbff;' : ''}">
-                    <td style="${isSub ? 'padding-right:2.5rem;' : 'font-weight:600;'}">${isSub ? '↳ ' : '📁 '}${c.name}</td>
-                    <td>${c.description || '-'}</td>
+            // Nest to any depth: group by parent, then walk the tree recursively.
+            const ids = new Set(categories.map(c => c.categoryId));
+            const byParent = {};
+            categories.forEach(c => {
+                const p = (c.parentId && ids.has(c.parentId)) ? c.parentId : null;
+                (byParent[p] = byParent[p] || []).push(c);
+            });
+            const renderRow = (c, depth) => `
+                <tr style="${depth ? 'background:#fafbff;' : ''}">
+                    <td style="padding-right:${(depth * 1.8).toFixed(1)}rem; ${depth ? '' : 'font-weight:600;'}">${depth ? '↳ ' : '📁 '}${this._esc(c.name)}</td>
+                    <td>${this._esc(c.description) || '-'}</td>
                     <td style="white-space:nowrap;">
                         <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; margin-left:0.3rem;"
                             onclick="dashboard.showEditCategoryForm('${c.categoryId}')">${this.t('btn_edit')}</button>
-                        ${!isSub ? `<button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; margin-left:0.3rem;"
-                            onclick="dashboard.showCreateSubCategoryForm('${c.categoryId}')">${this.t('subcategory')}</button>` : ''}
+                        <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; margin-left:0.3rem;"
+                            onclick="dashboard.showCreateSubCategoryForm('${c.categoryId}')">${this.t('subcategory')}</button>
                         <button class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.85rem; background:#ef4444; color:#fff;"
                             onclick="dashboard.deleteCategory('${c.categoryId}')">🗑️</button>
                     </td>
@@ -2165,10 +2714,16 @@ class Dashboard {
             `;
 
             let rows = '';
-            topLevel.forEach(c => {
-                rows += renderRow(c, false);
-                subsOf(c.categoryId).forEach(sub => rows += renderRow(sub, true));
-            });
+            const seen = new Set();
+            const walk = (parentId, depth) => {
+                (byParent[parentId] || []).forEach(c => {
+                    if (seen.has(c.categoryId)) return;   // guard against accidental cycles
+                    seen.add(c.categoryId);
+                    rows += renderRow(c, depth);
+                    walk(c.categoryId, depth + 1);
+                });
+            };
+            walk(null, 0);
 
             container.innerHTML = `
                 <table class="users-table">
@@ -2184,19 +2739,19 @@ class Dashboard {
             `;
         } catch (error) {
             console.error('Load categories failed:', error);
-            document.getElementById('categoriesContainer').innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+            document.getElementById('categoriesContainer').innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
         }
     }
 
     async showEditCategoryForm(categoryId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         try {
             const categories = await (await fetch('/api/categories', {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             })).json();
             const cat = categories.find(c => c.categoryId === categoryId);
-            if (!cat) throw new Error('קטגוריה לא נמצאה');
+            if (!cat) throw new Error(this.t('cat_not_found'));
             const parent = cat.parentId ? categories.find(c => c.categoryId === cat.parentId) : null;
 
             contentContainer.innerHTML = `
@@ -2230,7 +2785,7 @@ class Dashboard {
                             description: document.getElementById('editCatDesc').value
                         })
                     });
-                    if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
+                    if (!res.ok) throw new Error((await res.json()).error || this.t('err_generic'));
                     this.showMessage(this.t('cat_updated'), 'success', 'editCatMessage');
                     setTimeout(() => this.showCategoriesView(), 1200);
                 } catch (error) {
@@ -2281,7 +2836,7 @@ class Dashboard {
                         parentId: parentId
                     })
                 });
-                if (!res.ok) throw new Error((await res.json()).error || 'שגיאה');
+                if (!res.ok) throw new Error((await res.json()).error || this.t('err_generic'));
                 this.showMessage(this.t('subcat_created'), 'success', 'subCatMessage');
                 setTimeout(() => this.showCategoriesView(), 1200);
             } catch (error) {
@@ -2298,7 +2853,7 @@ class Dashboard {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showCategoriesView();
         } catch (error) {
             alert('❌ ' + error.message);
@@ -2345,7 +2900,7 @@ class Dashboard {
                 const data = await response.json();
 
                 if (!response.ok) {
-                    throw new Error(data.error || 'שגיאה ביצירת קטגוריה');
+                    throw new Error(data.error || this.t('err_add'));
                 }
 
                 this.showMessage(this.t('cat_created'), 'success', 'categoryMessage');
@@ -2402,7 +2957,7 @@ class Dashboard {
             });
 
             if (!response.ok) {
-                throw new Error('שגיאה בטעינת שאלות');
+                throw new Error(this.t('err_load'));
             }
 
             const questions = await response.json();
@@ -2453,7 +3008,7 @@ class Dashboard {
             `;
         } catch (error) {
             console.error('Load questions failed:', error);
-            document.getElementById('questionsContainer').innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+            document.getElementById('questionsContainer').innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
         }
     }
 
@@ -2473,7 +3028,7 @@ class Dashboard {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showQuestionsView();
         } catch (error) {
             alert('❌ ' + error.message);
@@ -2486,13 +3041,13 @@ class Dashboard {
 
     async showEditQuestionForm(questionId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         try {
             const questions = await (await fetch('/api/questions', {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             })).json();
             const q = questions.find(x => x.questionId === questionId);
-            if (!q) throw new Error('שאלה לא נמצאה');
+            if (!q) throw new Error(this.t('q_not_found'));
             this.showQuestionForm(q);
         } catch (error) {
             contentContainer.innerHTML = `<p style="color:red;">❌ ${error.message}</p>`;
@@ -2514,19 +3069,27 @@ class Dashboard {
             { v: 'phone',    l: this.t('qtopt_phone') },
             { v: 'date',     l: this.t('qtopt_date') },
             { v: 'rating',   l: this.t('qtopt_rating') },
-            { v: 'list',     l: 'בחירה מתוך רשימה' },
+            { v: 'list',     l: this.t('qtopt_list') },
         ];
         const curType = question ? question.type : 'text';
         const curLang = question ? (question.language || 'he') : (typeof i18n !== 'undefined' ? i18n.lang : 'he');
         const langs = [{ v: 'he', l: 'עברית' }, { v: 'en', l: 'English' }, { v: 'yi', l: 'אידיש' }];
-        // option list with parentId hierarchy display
-        const catOption = (c) => `<option value="${c.categoryId}" ${question && question.categoryId === c.categoryId ? 'selected' : ''}>${c.parentId ? '↳ ' : ''}${c.name}</option>`;
-        const topCats = categories.filter(c => !c.parentId);
+        // option list with full-depth parentId hierarchy display (indented by depth)
+        const catIds = new Set(categories.map(c => c.categoryId));
+        const catByParent = {};
+        categories.forEach(c => { const p = (c.parentId && catIds.has(c.parentId)) ? c.parentId : null; (catByParent[p] = catByParent[p] || []).push(c); });
+        const catOption = (c, depth) => `<option value="${c.categoryId}" ${question && question.categoryId === c.categoryId ? 'selected' : ''}>${'  '.repeat(depth)}${depth ? '↳ ' : ''}${this._esc(c.name)}</option>`;
         let catOptionsHtml = `<option value="">${this.t('select_category')}</option>`;
-        topCats.forEach(c => {
-            catOptionsHtml += catOption(c);
-            categories.filter(s => s.parentId === c.categoryId).forEach(s => catOptionsHtml += catOption(s));
-        });
+        const catSeen = new Set();
+        const walkCats = (parentId, depth) => {
+            (catByParent[parentId] || []).forEach(c => {
+                if (catSeen.has(c.categoryId)) return;
+                catSeen.add(c.categoryId);
+                catOptionsHtml += catOption(c, depth);
+                walkCats(c.categoryId, depth + 1);
+            });
+        };
+        walkCats(null, 0);
 
         // Approver level (default main_admin) + follow-up question options
         let allQuestions = [];
@@ -2564,31 +3127,31 @@ class Dashboard {
                     </div>
                     <div id="questionExtras"></div>
                     <div class="form-group">
-                        <label>רמת חשיבות (0-10, לא חובה)</label>
+                        <label>${this.t('q_importance')}</label>
                         <input type="number" id="questionImportance" min="0" max="10" value="${question && question.importance != null ? question.importance : ''}" style="width:100px;">
                     </div>
                     <div class="form-group">
-                        <label>רמת מאשר (מי מאשר את השאלה)</label>
+                        <label>${this.t('q_approver')}</label>
                         <select id="questionApprover">${approverOptions}</select>
                     </div>
                     <div class="form-group">
-                        <label>שאלת המשך לשאלה (לא חובה)</label>
-                        <select id="questionFollowUp"><option value="">— אינה שאלת המשך —</option>${followUpOptions}</select>
+                        <label>${this.t('q_followup')}</label>
+                        <select id="questionFollowUp"><option value="">${this.t('q_followup_none')}</option>${followUpOptions}</select>
                     </div>
                     <div class="form-group">
-                        <label>הסבר לשאלה (לא חובה)</label>
+                        <label>${this.t('q_explanation')}</label>
                         <input type="text" id="questionExplanation" value="${eqv(question && question.explanation)}">
                     </div>
                     <div class="form-group">
-                        <label>מטרת השאלה (לא חובה)</label>
+                        <label>${this.t('q_purpose')}</label>
                         <input type="text" id="questionPurpose" value="${eqv(question && question.purpose)}">
                     </div>
                     <div class="form-group">
-                        <label>הודעת מלל מצורפת (לא חובה)</label>
+                        <label>${this.t('q_attach_text')}</label>
                         <input type="text" id="questionAttachText" value="${eqv(question && question.attachmentText)}">
                     </div>
                     <div class="form-group">
-                        <label>קישור למסמך/תמונה/סרטון (לא חובה)</label>
+                        <label>${this.t('q_attach_url')}</label>
                         <input type="text" id="questionAttachUrl" value="${eqv(question && question.attachmentUrl)}" style="direction:ltr;">
                     </div>
                     <div class="form-group">
@@ -2653,7 +3216,7 @@ class Dashboard {
                     body: JSON.stringify(body)
                 });
                 const data = await response.json();
-                if (!response.ok) throw new Error(data.error || 'שגיאה');
+                if (!response.ok) throw new Error(data.error || this.t('err_generic'));
                 this.showMessage(isEdit ? this.t('q_updated') : this.t('q_created'), 'success', 'questionMessage');
                 setTimeout(() => this.showQuestionsView(), 1300);
             } catch (error) {
@@ -2763,10 +3326,10 @@ class Dashboard {
                 <h3>🔑 ${this.t('permissions')}</h3>
                 <div style="background:#f0f4ff; padding:1rem; border-radius:5px; margin-bottom:1.5rem; display:flex; flex-wrap:wrap; gap:.5rem;">
                     <button class="btn-primary" onclick="dashboard.showCandidateDefaultPermissions()" style="background:#764ba2;">${this.t('manage_candidate_default_perms')}</button>
-                    <button class="btn-primary" onclick="dashboard.showFieldVisibilityDefaults()" style="background:#059669;">👁️ ברירת מחדל נראות שדות</button>
-                    <button class="btn-primary" onclick="dashboard.showRequiredFieldsConfig()" style="background:#d97706;">📋 שדות חובה (אשף)</button>
-                    <button class="btn-primary" onclick="dashboard.showRatingCategoriesConfig()" style="background:#0891b2;">⭐ קטגוריות דירוג מועמדים</button>
-                    <button class="btn-primary" onclick="dashboard.showSecuritySettings()" style="background:#475569;">🛡️ הגדרות אבטחה</button>
+                    <button class="btn-primary" onclick="dashboard.showFieldVisibilityDefaults()" style="background:#059669;">${this.t('set_field_visibility_btn')}</button>
+                    <button class="btn-primary" onclick="dashboard.showRequiredFieldsConfig()" style="background:#d97706;">${this.t('set_required_fields_btn')}</button>
+                    <button class="btn-primary" onclick="dashboard.showRatingCategoriesConfig()" style="background:#0891b2;">${this.t('set_rating_cats_btn')}</button>
+                    <button class="btn-primary" onclick="dashboard.showSecuritySettings()" style="background:#475569;">${this.t('sec_title')}</button>
                 </div>` : ''}
 
                 <h3>${this.t('system_info')}</h3>
@@ -2801,8 +3364,8 @@ class Dashboard {
                 body: JSON.stringify({ date, from })
             });
             const d = await r.json();
-            if (!r.ok) throw new Error(d.error || 'שגיאה');
-            result.innerHTML = `🗓️ לועזי: <strong>${d.gregorian.display}</strong> &nbsp;|&nbsp; עברי: <strong>${d.hebrew.display}</strong>`;
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            result.innerHTML = `🗓️ ${this.t('conv_greg')}: <strong>${d.gregorian.display}</strong> &nbsp;|&nbsp; ${this.t('conv_hebrew')}: <strong>${d.hebrew.display}</strong>`;
         } catch (e) {
             result.innerHTML = `<span style="color:red;">❌ ${e.message}</span>`;
         }
@@ -2831,22 +3394,22 @@ class Dashboard {
         const cc = document.getElementById('contentContainer');
         cc.innerHTML = `<p>📋 ${this.t('loading')}</p>`;
         const FIELDS = [
-            ['firstName', 'שם פרטי'], ['lastName', 'שם משפחה'], ['fatherName', 'שם האב'], ['motherName', 'שם האם'],
-            ['motherMaidenName', 'שם נעורים של האם'], ['gender', 'מין'], ['maritalStatus', 'מצב אישי'], ['occupation', 'עיסוק'],
-            ['cellPhone', 'פלאפון'], ['homePhone', 'טלפון בבית'], ['fatherCell', 'פלאפון אב'], ['motherCell', 'פלאפון אם'],
-            ['offersContact', 'איש קשר להצעות'], ['financialContact', 'איש קשר כלכלי'],
-            ['city', 'עיר'], ['address', 'כתובת'], ['buildingNumber', 'מספר בניין'], ['entrance', 'כניסה'], ['floor', 'קומה'], ['apartment', 'דירה']
+            ['firstName', this.t('pf_firstName')], ['lastName', this.t('pf_lastName')], ['fatherName', this.t('pf_fatherName')], ['motherName', this.t('pf_motherName')],
+            ['motherMaidenName', this.t('pf_motherMaidenName')], ['gender', this.t('pf_gender')], ['maritalStatus', this.t('pf_maritalStatus')], ['occupation', this.t('pf_occupation')],
+            ['cellPhone', this.t('pf_cellPhone')], ['homePhone', this.t('pf_homePhone')], ['fatherCell', this.t('pf_fatherCell')], ['motherCell', this.t('pf_motherCell')],
+            ['offersContact', this.t('pf_offersContact')], ['financialContact', this.t('pf_financialContact')],
+            ['city', this.t('pf_city')], ['address', this.t('pf_address')], ['buildingNumber', this.t('pf_buildingNumber')], ['entrance', this.t('pf_entrance')], ['floor', this.t('pf_floor')], ['apartment', this.t('pf_apartment')]
         ];
         let current = [];
         try { current = (await (await fetch('/api/settings/required-user-fields', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).fields || []; } catch {}
         cc.innerHTML = `
             <div class="card">
-                <h2>📋 שדות חובה למשתמש</h2>
-                <p style="color:#555;">שדות מסומנים יהיו חובה. כל עוד שדה חובה ריק בפרופיל המשתמש — אשף ההגדרה הראשונית יחזור אליו בכל כניסה.</p>
+                <h2>${this.t('rfc_title')}</h2>
+                <p style="color:#555;">${this.t('rfc_intro')}</p>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:.3rem; background:#f9fafb; padding:1rem; border-radius:8px;">
                     ${FIELDS.map(([k, l]) => `<label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" class="reqField" value="${k}" ${current.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}
                 </div>
-                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveRequiredFields()">💾 שמירה</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">חזרה</button></div>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveRequiredFields()">${this.t('save_icon')}</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">${this.t('btn_back2')}</button></div>
                 <div id="reqFieldsMsg" style="margin-top:.5rem;"></div>
             </div>`;
     }
@@ -2854,8 +3417,8 @@ class Dashboard {
         const fields = [...document.querySelectorAll('.reqField:checked')].map(cb => cb.value);
         try {
             const res = await fetch('/api/settings/required-user-fields', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ fields }) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage(`✅ נשמר (${fields.length} שדות חובה)`, 'success', 'reqFieldsMsg');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage(`✅ ${this.t('rfc_saved_pre')}${fields.length}${this.t('rfc_saved_post')}`, 'success', 'reqFieldsMsg');
         } catch (e) { this.showMessage(e.message, 'error', 'reqFieldsMsg'); }
     }
 
@@ -2866,14 +3429,14 @@ class Dashboard {
         this._ratingCats = cats.slice();
         cc.innerHTML = `
             <div class="card" style="max-width:560px;">
-                <h2>⭐ קטגוריות דירוג מועמדים</h2>
-                <p style="color:#555;">הקטגוריות שכל שדכן ידרג בהן את המועמדים המשויכים אליו (0–10).</p>
+                <h2>${this.t('set_rating_cats_btn')}</h2>
+                <p style="color:#555;">${this.t('rcat_intro')}</p>
                 <div id="ratingCatsList"></div>
                 <div style="display:flex; gap:.5rem; margin-top:.7rem;">
-                    <input id="newRatingCat" placeholder="קטגוריה חדשה" style="flex:1;">
-                    <button class="btn-secondary" onclick="dashboard.addRatingCat()">➕ הוסף</button>
+                    <input id="newRatingCat" placeholder="${this.t('rcat_new_ph')}" style="flex:1;">
+                    <button class="btn-secondary" onclick="dashboard.addRatingCat()">➕ ${this.t('btn_add')}</button>
                 </div>
-                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveRatingCats()">💾 שמירה</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">חזרה</button></div>
+                <div style="margin-top:1rem;"><button class="btn-primary" onclick="dashboard.saveRatingCats()">${this.t('save_icon')}</button> <button class="btn-secondary" onclick="dashboard.showSettingsView()">${this.t('btn_back2')}</button></div>
                 <div id="ratingCatsMsg" style="margin-top:.5rem;"></div>
             </div>`;
         this.renderRatingCats();
@@ -2881,7 +3444,7 @@ class Dashboard {
     renderRatingCats() {
         document.getElementById('ratingCatsList').innerHTML = this._ratingCats.map((c, i) =>
             `<div style="display:flex; justify-content:space-between; align-items:center; padding:.4rem .6rem; background:#f9fafb; border-radius:5px; margin-bottom:.3rem;"><span>${this._esc(c)}</span><button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.removeRatingCat(${i})">✕</button></div>`
-        ).join('') || '<p style="color:#888;">אין קטגוריות.</p>';
+        ).join('') || `<p style="color:#888;">${this.t('rcat_none')}</p>`;
     }
     addRatingCat() {
         const inp = document.getElementById('newRatingCat'); const v = inp.value.trim();
@@ -2891,14 +3454,14 @@ class Dashboard {
     async saveRatingCats() {
         try {
             const res = await fetch('/api/rating-categories', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ categories: this._ratingCats }) });
-            const data = await res.json(); if (!res.ok) throw new Error(data.error || 'שגיאה');
-            this.showMessage('✅ נשמר', 'success', 'ratingCatsMsg');
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + this.t('saved'), 'success', 'ratingCatsMsg');
         } catch (e) { this.showMessage(e.message, 'error', 'ratingCatsMsg'); }
     }
 
     async showFieldVisibilityDefaults() {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const catalog = this.getFieldVisibilityCatalog();
 
         try {
@@ -2916,8 +3479,8 @@ class Dashboard {
                     <td style="padding: 0.5rem;">${f.label}</td>
                     <td style="padding: 0.5rem;">
                         <select name="dfv_${f.key}" data-field="${f.key}" style="padding: 0.4rem; border-radius: 4px; border: 1px solid #ccc;">
-                            <option value="public" ${val === 'public' ? 'selected' : ''}>🟢 ציבורי</option>
-                            <option value="private" ${val === 'private' ? 'selected' : ''}>🔒 פרטי</option>
+                            <option value="public" ${val === 'public' ? 'selected' : ''}>${this.t('fv_public')}</option>
+                            <option value="private" ${val === 'private' ? 'selected' : ''}>${this.t('fv_private')}</option>
                             <option value="medical" ${val === 'medical' ? 'selected' : ''}>🏥 רפואי</option>
                         </select>
                     </td>
@@ -2926,22 +3489,22 @@ class Dashboard {
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>👁️ ברירת מחדל — נראות שדות פרופיל</h2>
+                    <h2>${this.t('fvd_title')}</h2>
                     <p style="color: #555; margin-bottom: 1rem; background: #f0fdf4; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #059669;">
-                        הגדרות אלו חלות על כל המועמדים שלא הוגדרה להם נראות מותאמת אישית.
-                        🟢 ציבורי = נראה לכל בעלי הרשאת פרופיל ציבורי | 🔒 פרטי = רק בעלי הרשאת פרופיל פרטי | 🏥 רפואי = רק בעלי הרשאת צפייה רפואית
+                        ${this.t('fvd_intro')}
+                        ${this.t('fvd_legend')}
                     </p>
                     <form id="defaultFvForm">
                         <table style="width: 100%; border-collapse: collapse; background: #f9fafb; border-radius: 5px;">
                             <thead><tr style="background: #e5e7eb;">
-                                <th style="padding: 0.5rem; text-align: right;">שדה</th>
-                                <th style="padding: 0.5rem; text-align: right;">נראות ברירת מחדל</th>
+                                <th style="padding: 0.5rem; text-align: right;">${this.t('field_word')}</th>
+                                <th style="padding: 0.5rem; text-align: right;">${this.t('fvd_col_default')}</th>
                             </tr></thead>
                             <tbody>${rows}</tbody>
                         </table>
                         <div style="margin-top: 1rem;">
-                            <button type="submit" class="btn-primary">💾 שמור ברירת מחדל</button>
-                            <button type="button" class="btn-secondary" onclick="dashboard.showSettingsView()">ביטול</button>
+                            <button type="submit" class="btn-primary">${this.t('cdp_save')}</button>
+                            <button type="button" class="btn-secondary" onclick="dashboard.showSettingsView()">${this.t('btn_cancel')}</button>
                         </div>
                     </form>
                     <div id="dfvMessage"></div>
@@ -2959,8 +3522,8 @@ class Dashboard {
                         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
                         body: JSON.stringify({ defaults: newDefaults })
                     });
-                    if (!saveResp.ok) throw new Error((await saveResp.json()).error || 'שגיאה');
-                    this.showMessage('ברירת מחדל נראות שדות נשמרה!', 'success', 'dfvMessage');
+                    if (!saveResp.ok) throw new Error((await saveResp.json()).error || this.t('err_generic'));
+                    this.showMessage(this.t('fvd_saved'), 'success', 'dfvMessage');
                 } catch (err) { this.showMessage(err.message, 'error', 'dfvMessage'); }
             });
         } catch (error) {
@@ -2970,13 +3533,13 @@ class Dashboard {
 
     getCandidatePermissionsCatalog() {
         return [
-            { key: 'fill_questionnaire',   label: 'מילוי שאלון' },
-            { key: 'edit_questionnaire',   label: 'עריכת שאלון לאחר שליחה' },
-            { key: 'edit_own_profile',     label: 'עריכת פרטים אישיים' },
-            { key: 'view_offers',          label: 'צפייה בהצעות' },
-            { key: 'respond_to_offers',    label: 'מענה להצעות (אישור/דחייה)' },
-            { key: 'view_own_matches',     label: 'צפייה בהתאמות שלי' },
-            { key: 'view_recommendations', label: 'צפייה בהמלצות' },
+            { key: 'fill_questionnaire',   label: this.t('cperm_fill_questionnaire') },
+            { key: 'edit_questionnaire',   label: this.t('cperm_edit_questionnaire') },
+            { key: 'edit_own_profile',     label: this.t('cperm_edit_own_profile') },
+            { key: 'view_offers',          label: this.t('cperm_view_offers') },
+            { key: 'respond_to_offers',    label: this.t('cperm_respond_to_offers') },
+            { key: 'view_own_matches',     label: this.t('cperm_view_own_matches') },
+            { key: 'view_recommendations', label: this.t('cperm_view_recommendations') },
         ];
     }
 
@@ -3025,7 +3588,7 @@ class Dashboard {
                         </div>
                         <div class="form-group">
                             <label>${this.t('id_number')}</label>
-                            <input type="text" id="candIdNumber" placeholder="9 ספרות" inputmode="numeric">
+                            <input type="text" id="candIdNumber" placeholder="${this.t('cand_id_ph')}" inputmode="numeric">
                             <small id="idLiveCheck" style="font-size:0.8rem;"></small>
                         </div>
                         <div class="form-group">
@@ -3070,7 +3633,7 @@ class Dashboard {
                         </div>
                         <div class="form-group">
                             <label>${this.t('country')}</label>
-                            <input type="text" id="candCountry" value="ישראל">
+                            <input type="text" id="candCountry" value="${this.t('country_default')}">
                         </div>
                         <div class="form-group">
                             <label>${this.t('zip_code')}</label>
@@ -3157,7 +3720,7 @@ class Dashboard {
                     })
                 });
                 const data = await response.json();
-                if (!response.ok) throw new Error(data.error || 'שגיאה ביצירת מועמד');
+                if (!response.ok) throw new Error(data.error || this.t('cand_create_err'));
                 this.showMessage(this.t('cand_created'), 'success', 'addCandidateMessage');
                 setTimeout(() => this.showCandidatesView(), 1500);
             } catch (error) {
@@ -3168,14 +3731,14 @@ class Dashboard {
 
     async showCandidateDefaultPermissions() {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const catalog = this.getCandidatePermissionsCatalog();
 
         try {
             const response = await fetch('/api/candidate-permissions/default', {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
-            if (!response.ok) throw new Error('שגיאה בטעינת הרשאות');
+            if (!response.ok) throw new Error(this.t('err_load'));
             const { default: defaultPerms } = await response.json();
 
             const checkboxes = catalog.map(p => `
@@ -3188,17 +3751,16 @@ class Dashboard {
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>🔑 הרשאות ברירת מחדל למועמדים</h2>
+                    <h2>${this.t('cdp_title')}</h2>
                     <p style="color: #555; margin-bottom: 1rem; background: #f0f4ff; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #667eea;">
-                        הרשאות אלו חלות אוטומטית על <strong>כל המועמדים</strong>. שינוי כאן מתעדכן מיד אצל כולם — ללא צורך לעדכן כל מועמד בנפרד.
-                        כדי לתת הרשאות שונות למועמד מסוים, יש להיכנס לפרופיל המועמד ולעדכן ידנית.
+                        ${this.t('cdp_intro')}
                     </p>
                     <form id="defaultPermsForm">
                         <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
                             ${checkboxes}
                         </div>
-                        <button type="submit" class="btn-primary">💾 שמור ברירת מחדל</button>
-                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">ביטול</button>
+                        <button type="submit" class="btn-primary">${this.t('cdp_save')}</button>
+                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">${this.t('btn_cancel')}</button>
                     </form>
                     <div id="defaultPermsMessage"></div>
                 </div>
@@ -3218,9 +3780,9 @@ class Dashboard {
                     });
                     if (!saveResponse.ok) {
                         const err = await saveResponse.json();
-                        throw new Error(err.error || 'שגיאה בשמירה');
+                        throw new Error(err.error || this.t('err_save'));
                     }
-                    this.showMessage(`ברירת המחדל עודכנה! (${checked.length} הרשאות לכל המועמדים)`, 'success', 'defaultPermsMessage');
+                    this.showMessage(`${this.t('cdp_updated_pre')}${checked.length}${this.t('cdp_updated_post')}`, 'success', 'defaultPermsMessage');
                 } catch (error) {
                     this.showMessage(error.message, 'error', 'defaultPermsMessage');
                 }
@@ -3232,7 +3794,7 @@ class Dashboard {
 
     async showCandidateProfile(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const isMainAdmin = auth.getUser().userType === 'main_admin';
         const canEdit = auth.hasPermission('add_candidate');
 
@@ -3240,7 +3802,7 @@ class Dashboard {
             const response = await fetch(`/api/candidates/${candidateId}`, {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
-            if (!response.ok) throw new Error('מועמד לא נמצא');
+            if (!response.ok) throw new Error(this.t('cand_not_found'));
             const c = await response.json();
             const d = c.personalDetails || {};
             const catalog = this.getCandidatePermissionsCatalog();
@@ -3284,8 +3846,9 @@ class Dashboard {
                     ${canEdit ? `<button class="btn-primary" onclick="dashboard.showEditCandidateForm('${candidateId}')" style="margin-left: 0.5rem;">${this.t('cand_edit')}</button>` : ''}
                     <button class="btn-primary" onclick="dashboard.showRelativesManager('${candidateId}')" style="margin-left: 0.5rem; background: #0ea5e9;">${this.t('cand_relatives')}</button>
                     ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showCandidatePermissionsOverride('${candidateId}')" style="margin-left: 0.5rem; background: #764ba2;">${this.t('cand_custom_perms')}</button>` : ''}
-                    ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showFieldVisibilityOverride('${candidateId}')" style="margin-left: 0.5rem; background: #059669;">👁️ נראות שדות</button>` : ''}
-                    ${auth.hasPermission('upload_files') ? `<button class="btn-primary" onclick="dashboard.showCandidateFiles('${candidateId}')" style="margin-left: 0.5rem; background: #2563eb;">📎 קבצים ותמונות</button>` : ''}
+                    ${isMainAdmin ? `<button class="btn-primary" onclick="dashboard.showFieldVisibilityOverride('${candidateId}')" style="margin-left: 0.5rem; background: #059669;">${this.t('cand_field_vis_btn')}</button>` : ''}
+                    ${auth.hasPermission('upload_files') ? `<button class="btn-primary" onclick="dashboard.showCandidateFiles('${candidateId}')" style="margin-left: 0.5rem; background: #2563eb;">${this.t('cand_files_btn')}</button>` : ''}
+                    ${auth.hasPermission('add_candidate') ? `<button class="btn-primary" onclick="dashboard.showCompanionsManager('${candidateId}')" style="margin-left: 0.5rem; background: #db2777;">${this.t('cand_companions_btn')}</button>` : ''}
                     <button class="btn-secondary" onclick="dashboard.showCandidatesView()">${this.t('btn_back')}</button>
                 </div>
             `;
@@ -3309,13 +3872,13 @@ class Dashboard {
 
     async showEditCandidateForm(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch(`/api/candidates/${candidateId}`, {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
-            if (!response.ok) throw new Error('מועמד לא נמצא');
+            if (!response.ok) throw new Error(this.t('cand_not_found'));
             const c = await response.json();
             const d = c.personalDetails || {};
 
@@ -3451,7 +4014,7 @@ class Dashboard {
                     });
                     if (!saveResponse.ok) {
                         const err = await saveResponse.json();
-                        throw new Error(err.error || 'שגיאה בעדכון');
+                        throw new Error(err.error || this.t('err_update'));
                     }
                     this.showMessage(this.t('cand_updated'), 'success', 'editCandidateMessage');
                     setTimeout(() => this.showCandidateProfile(candidateId), 1500);
@@ -3466,14 +4029,14 @@ class Dashboard {
 
     async showCandidatePermissionsOverride(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const catalog = this.getCandidatePermissionsCatalog();
 
         try {
             const response = await fetch(`/api/candidates/${candidateId}`, {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
-            if (!response.ok) throw new Error('מועמד לא נמצא');
+            if (!response.ok) throw new Error(this.t('cand_not_found'));
             const c = await response.json();
             const effective = c.effectivePermissions || [];
 
@@ -3487,18 +4050,18 @@ class Dashboard {
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>🔑 הרשאות מותאמות אישית — ${c.personalDetails?.firstName || ''} ${c.personalDetails?.lastName || ''}</h2>
+                    <h2>${this.t('cpo_title_pre')}${c.personalDetails?.firstName || ''} ${c.personalDetails?.lastName || ''}</h2>
                     <p style="color: #555; margin-bottom: 1rem; background: #f0f4ff; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #764ba2;">
-                        מצב נוכחי: <strong>${c.usesDefaultPermissions ? 'ברירת מחדל' : 'מותאם אישית'}</strong>.
-                        שמירה כאן תיצור הרשאות ייחודיות למועמד זה בלבד (override). אפשר לחזור לברירת המחדל בכל עת.
+                        ${this.t('fv_current_pre')}<strong>${c.usesDefaultPermissions ? this.t('vis_default') : this.t('vis_custom')}</strong>.
+                        ${this.t('cpo_intro')}
                     </p>
                     <form id="overrideForm">
                         <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem;">
                             ${checkboxes}
                         </div>
-                        <button type="submit" class="btn-primary">💾 שמור הרשאות מותאמות</button>
-                        ${!c.usesDefaultPermissions ? `<button type="button" class="btn-secondary" onclick="dashboard.resetCandidatePermissions('${candidateId}')" style="margin-right: 0.5rem; background:#f59e0b; color:#fff;">↩️ חזרה לברירת מחדל</button>` : ''}
-                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')" style="margin-right: 0.5rem;">ביטול</button>
+                        <button type="submit" class="btn-primary">${this.t('cpo_save')}</button>
+                        ${!c.usesDefaultPermissions ? `<button type="button" class="btn-secondary" onclick="dashboard.resetCandidatePermissions('${candidateId}')" style="margin-right: 0.5rem; background:#f59e0b; color:#fff;">${this.t('reset_to_default')}</button>` : ''}
+                        <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')" style="margin-right: 0.5rem;">${this.t('btn_cancel')}</button>
                     </form>
                     <div id="overrideMessage"></div>
                 </div>
@@ -3518,9 +4081,9 @@ class Dashboard {
                     });
                     if (!saveResponse.ok) {
                         const err = await saveResponse.json();
-                        throw new Error(err.error || 'שגיאה בשמירה');
+                        throw new Error(err.error || this.t('err_save'));
                     }
-                    this.showMessage('הרשאות מותאמות נשמרו!', 'success', 'overrideMessage');
+                    this.showMessage(this.t('cpo_saved'), 'success', 'overrideMessage');
                     setTimeout(() => this.showCandidateProfile(candidateId), 1500);
                 } catch (error) {
                     this.showMessage(error.message, 'error', 'overrideMessage');
@@ -3543,9 +4106,9 @@ class Dashboard {
             });
             if (!response.ok) {
                 const err = await response.json();
-                throw new Error(err.error || 'שגיאה');
+                throw new Error(err.error || this.t('err_generic'));
             }
-            this.showMessage('ההרשאות אופסו לברירת המחדל', 'success', 'overrideMessage');
+            this.showMessage(this.t('cpo_reset'), 'success', 'overrideMessage');
             setTimeout(() => this.showCandidateProfile(candidateId), 1500);
         } catch (error) {
             this.showMessage(error.message, 'error', 'overrideMessage');
@@ -3554,31 +4117,31 @@ class Dashboard {
 
     getFieldVisibilityCatalog() {
         return [
-            { key: 'personalDetails.firstName', label: 'שם פרטי' },
-            { key: 'personalDetails.lastName', label: 'שם משפחה' },
-            { key: 'personalDetails.phone', label: 'טלפון' },
-            { key: 'personalDetails.cellPhone', label: 'פלאפון' },
-            { key: 'personalDetails.email', label: 'דוא"ל' },
-            { key: 'personalDetails.birthDate', label: 'תאריך לידה' },
-            { key: 'personalDetails.fatherName', label: 'שם האב' },
-            { key: 'personalDetails.motherName', label: 'שם האם' },
-            { key: 'personalDetails.motherMaidenName', label: 'שם נעורים האם' },
-            { key: 'personalDetails.idNumber', label: 'ת.ז./מספר זיהוי' },
-            { key: 'personalDetails.idType', label: 'סוג זיהוי' },
-            { key: 'personalDetails.address', label: 'כתובת' },
-            { key: 'personalDetails.city', label: 'עיר' },
-            { key: 'personalDetails.country', label: 'מדינה' },
-            { key: 'personalDetails.floor', label: 'קומה' },
-            { key: 'personalDetails.entrance', label: 'כניסה' },
-            { key: 'personalDetails.apartment', label: 'דירה' },
-            { key: 'personalDetails.zipCode', label: 'מיקוד' },
-            { key: 'personalDetails.notes', label: 'הערות' },
+            { key: 'personalDetails.firstName', label: this.t('pf_firstName') },
+            { key: 'personalDetails.lastName', label: this.t('pf_lastName') },
+            { key: 'personalDetails.phone', label: this.t('phone') },
+            { key: 'personalDetails.cellPhone', label: this.t('pf_cellPhone') },
+            { key: 'personalDetails.email', label: this.t('email') },
+            { key: 'personalDetails.birthDate', label: this.t('birth_date') },
+            { key: 'personalDetails.fatherName', label: this.t('pf_fatherName') },
+            { key: 'personalDetails.motherName', label: this.t('pf_motherName') },
+            { key: 'personalDetails.motherMaidenName', label: this.t('pf_motherMaidenName') },
+            { key: 'personalDetails.idNumber', label: this.t('id_number') },
+            { key: 'personalDetails.idType', label: this.t('id_type_label') },
+            { key: 'personalDetails.address', label: this.t('pf_address') },
+            { key: 'personalDetails.city', label: this.t('pf_city') },
+            { key: 'personalDetails.country', label: this.t('country') },
+            { key: 'personalDetails.floor', label: this.t('pf_floor') },
+            { key: 'personalDetails.entrance', label: this.t('pf_entrance') },
+            { key: 'personalDetails.apartment', label: this.t('pf_apartment') },
+            { key: 'personalDetails.zipCode', label: this.t('zip_code') },
+            { key: 'personalDetails.notes', label: this.t('notes') },
         ];
     }
 
     async showCandidateFiles(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const isMainAdmin = auth.getUser().userType === 'main_admin';
         const canManage = auth.hasPermission('manage_file_permissions');
 
@@ -3597,21 +4160,21 @@ class Dashboard {
 
             const visLabel = (v) => {
                 const l = (v || {}).level || 'private';
-                return l === 'public' ? '🟢 ציבורי' : l === 'medical' ? '🏥 רפואי' : '🔒 פרטי';
+                return l === 'public' ? this.t('fv_public') : l === 'medical' ? this.t('fv_medical') : this.t('fv_private');
             };
             const sizeLabel = (s) => s < 1024 ? s + 'B' : s < 1048576 ? (s/1024).toFixed(1) + 'KB' : (s/1048576).toFixed(1) + 'MB';
 
             const renderFileList = (fileList, title, icon) => {
-                if (!fileList.length) return `<p style="color: #888;">${icon} אין ${title}</p>`;
+                if (!fileList.length) return `<p style="color: #888;">${icon} ${this.t('cf_none_pre')}${title}</p>`;
                 return `<h4>${icon} ${title} (${fileList.length})</h4>` + fileList.map(f => `
                     <div style="display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem; background: #f9fafb; border-radius: 5px; margin-bottom: 0.5rem;">
                         ${f.mimeType?.startsWith('image/') ? `<img src="/api/files/${f.fileId}?token=${auth.getToken()}" style="width:60px; height:60px; object-fit:cover; border-radius:4px;" onerror="this.style.display='none'">` : `<div style="width:60px; height:60px; background:#e5e7eb; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:1.5rem;">📄</div>`}
                         <div style="flex:1;">
                             <div><strong>${f.originalName || f.filename}</strong></div>
-                            <div style="font-size:0.8rem; color:#888;">${sizeLabel(f.size)} | ${visLabel(f.visibility)} | ${new Date(f.uploadedAt).toLocaleDateString('he-IL')}</div>
+                            <div style="font-size:0.8rem; color:#888;">${sizeLabel(f.size)} | ${visLabel(f.visibility)} | ${new Date(f.uploadedAt).toLocaleDateString(this._locale())}</div>
                         </div>
                         <div style="display:flex; gap:0.3rem;">
-                            <a href="/api/files/${f.fileId}?token=${auth.getToken()}" target="_blank" class="btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.8rem;">👁️ צפייה</a>
+                            <a href="/api/files/${f.fileId}?token=${auth.getToken()}" target="_blank" class="btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.8rem;">${this.t('cf_view')}</a>
                             ${canManage ? `<button class="btn-secondary" onclick="dashboard.editFileVisibility('${f.fileId}', '${candidateId}')" style="padding:0.3rem 0.6rem; font-size:0.8rem;">⚙️</button>` : ''}
                             ${canManage ? `<button class="btn-secondary" onclick="dashboard.deleteFile('${f.fileId}', '${candidateId}')" style="padding:0.3rem 0.6rem; font-size:0.8rem; background:#ef4444; color:white;">🗑️</button>` : ''}
                         </div>
@@ -3621,33 +4184,33 @@ class Dashboard {
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>📎 קבצים ותמונות — ${cName}</h2>
+                    <h2>${this.t('cf_title_pre')}${cName}</h2>
 
                     ${auth.hasPermission('upload_files') ? `
                     <div style="background: #f0f4ff; padding: 1rem; border-radius: 5px; margin-bottom: 1.5rem; border: 2px dashed #667eea;">
-                        <h4>📤 העלאת קובץ חדש</h4>
+                        <h4>${this.t('cf_upload_new')}</h4>
                         <form id="uploadForm" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end;">
                             <div>
-                                <label style="font-size:0.85rem;">קובץ</label>
+                                <label style="font-size:0.85rem;">${this.t('cf_file')}</label>
                                 <input type="file" id="fileInput" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.rtf" required style="padding:0.4rem;">
                             </div>
                             <div>
-                                <label style="font-size:0.85rem;">סוג</label>
+                                <label style="font-size:0.85rem;">${this.t('comm_kind')}</label>
                                 <select id="fileType" style="padding:0.4rem;">
-                                    <option value="photo">📷 תמונה</option>
-                                    <option value="document">📄 מסמך</option>
-                                    <option value="medical">🏥 רפואי</option>
+                                    <option value="photo">${this.t('cf_photo')}</option>
+                                    <option value="document">${this.t('cf_document')}</option>
+                                    <option value="medical">${this.t('fv_medical')}</option>
                                 </select>
                             </div>
                             <div>
-                                <label style="font-size:0.85rem;">נראות</label>
+                                <label style="font-size:0.85rem;">${this.t('vis_word')}</label>
                                 <select id="fileVisibility" style="padding:0.4rem;">
-                                    <option value="public">🟢 ציבורי</option>
-                                    <option value="private" selected>🔒 פרטי</option>
-                                    <option value="medical">🏥 רפואי</option>
+                                    <option value="public">${this.t('fv_public')}</option>
+                                    <option value="private" selected>${this.t('fv_private')}</option>
+                                    <option value="medical">${this.t('fv_medical')}</option>
                                 </select>
                             </div>
-                            <button type="submit" class="btn-primary" style="padding:0.5rem 1rem;">📤 העלה</button>
+                            <button type="submit" class="btn-primary" style="padding:0.5rem 1rem;">${this.t('cf_upload_btn')}</button>
                         </form>
                         <div id="uploadMessage" style="margin-top:0.5rem;"></div>
                         <div id="uploadProgress" style="display:none; margin-top:0.5rem;">
@@ -3657,11 +4220,11 @@ class Dashboard {
                         </div>
                     </div>` : ''}
 
-                    <div style="margin-bottom: 1.5rem;">${renderFileList(photos, 'תמונות', '📷')}</div>
-                    <div style="margin-bottom: 1.5rem;">${renderFileList(documents, 'מסמכים', '📄')}</div>
-                    <div style="margin-bottom: 1.5rem;">${renderFileList(medical, 'מסמכים רפואיים', '🏥')}</div>
+                    <div style="margin-bottom: 1.5rem;">${renderFileList(photos, this.t('cf_photos'), '📷')}</div>
+                    <div style="margin-bottom: 1.5rem;">${renderFileList(documents, this.t('cf_documents'), '📄')}</div>
+                    <div style="margin-bottom: 1.5rem;">${renderFileList(medical, this.t('cf_medical_docs'), '🏥')}</div>
 
-                    <button class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')">חזרה לפרופיל</button>
+                    <button class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')">${this.t('cf_back_profile')}</button>
                 </div>
             `;
 
@@ -3688,8 +4251,8 @@ class Dashboard {
                             body: formData
                         });
                         document.getElementById('uploadBar').style.width = '100%';
-                        if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
-                        this.showMessage('קובץ הועלה בהצלחה!', 'success', 'uploadMessage');
+                        if (!resp.ok) throw new Error((await resp.json()).error || this.t('err_generic'));
+                        this.showMessage(this.t('cf_uploaded'), 'success', 'uploadMessage');
                         setTimeout(() => this.showCandidateFiles(candidateId), 1000);
                     } catch (err) {
                         this.showMessage(err.message, 'error', 'uploadMessage');
@@ -3703,19 +4266,19 @@ class Dashboard {
     }
 
     async deleteFile(fileId, candidateId) {
-        if (!confirm('למחוק את הקובץ?')) return;
+        if (!confirm(this.t('cf_delete_confirm'))) return;
         try {
             const resp = await fetch(`/api/files/${fileId}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
-            if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
+            if (!resp.ok) throw new Error((await resp.json()).error || this.t('err_generic'));
             this.showCandidateFiles(candidateId);
         } catch (err) { alert(err.message); }
     }
 
     async editFileVisibility(fileId, candidateId) {
-        const newLevel = prompt('הזן רמת נראות (public / private / medical):', 'private');
+        const newLevel = prompt(this.t('cf_vis_prompt'), 'private');
         if (!newLevel || !['public', 'private', 'medical'].includes(newLevel)) return;
         try {
             const resp = await fetch(`/api/files/${fileId}/visibility`, {
@@ -3723,21 +4286,21 @@ class Dashboard {
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
                 body: JSON.stringify({ level: newLevel })
             });
-            if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
+            if (!resp.ok) throw new Error((await resp.json()).error || this.t('err_generic'));
             this.showCandidateFiles(candidateId);
         } catch (err) { alert(err.message); }
     }
 
     async showFieldVisibilityOverride(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const catalog = this.getFieldVisibilityCatalog();
 
         try {
             const response = await fetch(`/api/candidates/${candidateId}/field-visibility`, {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
-            if (!response.ok) throw new Error('שגיאה בטעינת נראות שדות');
+            if (!response.ok) throw new Error(this.t('err_load'));
             const data = await response.json();
             const resolved = data.resolved || {};
             const overrides = data.overrides || {};
@@ -3757,35 +4320,35 @@ class Dashboard {
                     <td style="padding: 0.5rem;">${f.label}</td>
                     <td style="padding: 0.5rem;">
                         <select name="fv_${f.key}" data-field="${f.key}" style="padding: 0.4rem; border-radius: 4px; border: 1px solid #ccc;">
-                            <option value="public" ${val === 'public' ? 'selected' : ''}>🟢 ציבורי</option>
-                            <option value="private" ${val === 'private' ? 'selected' : ''}>🔒 פרטי</option>
-                            <option value="medical" ${val === 'medical' ? 'selected' : ''}>🏥 רפואי</option>
+                            <option value="public" ${val === 'public' ? 'selected' : ''}>${this.t('fv_public')}</option>
+                            <option value="private" ${val === 'private' ? 'selected' : ''}>${this.t('fv_private')}</option>
+                            <option value="medical" ${val === 'medical' ? 'selected' : ''}>${this.t('fv_medical')}</option>
                         </select>
                     </td>
-                    <td style="padding: 0.5rem; color: #888; font-size: 0.85rem;">${isOverridden ? 'מותאם' : 'ברירת מחדל'}</td>
+                    <td style="padding: 0.5rem; color: #888; font-size: 0.85rem;">${isOverridden ? this.t('vis_overridden') : this.t('vis_default')}</td>
                 </tr>`;
             }).join('');
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>👁️ נראות שדות — ${cName}</h2>
+                    <h2>${this.t('fvo_title_pre')}${cName}</h2>
                     <p style="color: #555; margin-bottom: 1rem; background: #f0fdf4; padding: 0.75rem; border-radius: 5px; border-right: 4px solid #059669;">
-                        מצב נוכחי: <strong>${usesDefaults ? 'ברירת מחדל' : 'מותאם אישית'}</strong>.
-                        🟢 ציבורי = נראה לכל בעל הרשאת צפייה בפרופיל ציבורי | 🔒 פרטי = רק בעלי הרשאת פרופיל פרטי | 🏥 רפואי = רק בעלי הרשאת צפייה רפואית
+                        ${this.t('fv_current_pre')}<strong>${usesDefaults ? this.t('vis_default') : this.t('vis_custom')}</strong>.
+                        ${this.t('fvd_legend')}
                     </p>
                     <form id="fieldVisForm">
                         <table style="width: 100%; border-collapse: collapse; background: #f9fafb; border-radius: 5px;">
                             <thead><tr style="background: #e5e7eb;">
-                                <th style="padding: 0.5rem; text-align: right;">שדה</th>
-                                <th style="padding: 0.5rem; text-align: right;">נראות</th>
-                                <th style="padding: 0.5rem; text-align: right;">מצב</th>
+                                <th style="padding: 0.5rem; text-align: right;">${this.t('field_word')}</th>
+                                <th style="padding: 0.5rem; text-align: right;">${this.t('vis_word')}</th>
+                                <th style="padding: 0.5rem; text-align: right;">${this.t('state_word')}</th>
                             </tr></thead>
                             <tbody>${rows}</tbody>
                         </table>
                         <div style="margin-top: 1rem;">
-                            <button type="submit" class="btn-primary">💾 שמור נראות מותאמת</button>
-                            ${!usesDefaults ? `<button type="button" class="btn-secondary" onclick="dashboard.resetFieldVisibility('${candidateId}')" style="margin-right: 0.5rem; background:#f59e0b; color:#fff;">↩️ חזרה לברירת מחדל</button>` : ''}
-                            <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')">ביטול</button>
+                            <button type="submit" class="btn-primary">${this.t('fvo_save')}</button>
+                            ${!usesDefaults ? `<button type="button" class="btn-secondary" onclick="dashboard.resetFieldVisibility('${candidateId}')" style="margin-right: 0.5rem; background:#f59e0b; color:#fff;">${this.t('reset_to_default')}</button>` : ''}
+                            <button type="button" class="btn-secondary" onclick="dashboard.showCandidateProfile('${candidateId}')">${this.t('btn_cancel')}</button>
                         </div>
                     </form>
                     <div id="fvMessage"></div>
@@ -3803,8 +4366,8 @@ class Dashboard {
                         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
                         body: JSON.stringify({ fieldVisibility: visibility })
                     });
-                    if (!saveResp.ok) throw new Error((await saveResp.json()).error || 'שגיאה');
-                    this.showMessage('נראות שדות נשמרה!', 'success', 'fvMessage');
+                    if (!saveResp.ok) throw new Error((await saveResp.json()).error || this.t('err_generic'));
+                    this.showMessage(this.t('fvo_saved'), 'success', 'fvMessage');
                     setTimeout(() => this.showCandidateProfile(candidateId), 1500);
                 } catch (err) { this.showMessage(err.message, 'error', 'fvMessage'); }
             });
@@ -3820,15 +4383,15 @@ class Dashboard {
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
                 body: JSON.stringify({ fieldVisibility: null })
             });
-            if (!resp.ok) throw new Error((await resp.json()).error || 'שגיאה');
-            this.showMessage('נראות השדות אופסה לברירת המחדל', 'success', 'fvMessage');
+            if (!resp.ok) throw new Error((await resp.json()).error || this.t('err_generic'));
+            this.showMessage(this.t('fvo_reset'), 'success', 'fvMessage');
             setTimeout(() => this.showCandidateProfile(candidateId), 1500);
         } catch (err) { this.showMessage(err.message, 'error', 'fvMessage'); }
     }
 
     async showRelativesManager(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען...</p>';
+        contentContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const isMainAdmin = auth.getUser().userType === 'main_admin';
 
         try {
@@ -3899,7 +4462,7 @@ class Dashboard {
         const lastName = document.getElementById('relLastName').value.trim();
         const gender = document.getElementById('relGender').value;
         if (!firstName && !lastName) { results.innerHTML = `<span style="color:#888;">${this.t('rel_enter_name')}</span>`; return; }
-        results.innerHTML = '🔍 מחפש...';
+        results.innerHTML = this.t('rel_searching');
         try {
             const r = await fetch(`/api/candidates/${candidateId}/relatives/search`, {
                 method: 'POST',
@@ -3907,14 +4470,14 @@ class Dashboard {
                 body: JSON.stringify({ firstName, lastName, gender })
             });
             const d = await r.json();
-            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
 
             let html = `<p style="margin-bottom:0.5rem;"><strong>${d.count} ${this.t('rel_results')}.</strong></p>`;
             if (d.count) {
                 html += d.results.map(p => `
                     <div style="border:1px solid #e0e0e0; border-radius:5px; padding:0.75rem; margin-bottom:0.5rem;">
                         <strong>${p.firstName} ${p.lastName}</strong> ${p.phone ? '· ' + p.phone : ''}<br>
-                        <small style="color:#666;">אב: ${p.fatherName || '-'} · אם: ${p.motherName || '-'} ${p.address ? '· ' + p.address : ''}</small><br>
+                        <small style="color:#666;">${this.t('rel_father_abbr')}: ${p.fatherName || '-'} · ${this.t('rel_mother_abbr')}: ${p.motherName || '-'} ${p.address ? '· ' + p.address : ''}</small><br>
                         <button class="btn-primary" style="padding:0.4rem 0.8rem; font-size:0.85rem; margin-top:0.5rem;"
                             onclick="dashboard.confirmRelative('${candidateId}','${p.candidateId}','${(p.firstName||'').replace(/'/g,'')}','${(p.lastName||'').replace(/'/g,'')}')">${this.t('rel_is_relative')}</button>
                     </div>
@@ -3944,7 +4507,7 @@ class Dashboard {
                 })
             });
             const d = await r.json();
-            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
             this.showRelativesManager(candidateId);
         } catch (error) {
             this.showMessage(error.message, 'error', 'relMessage');
@@ -3969,7 +4532,7 @@ class Dashboard {
                 body: JSON.stringify(body)
             });
             const d = await r.json();
-            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
             this.showRelativesManager(candidateId);
         } catch (error) {
             alert('❌ ' + error.message);
@@ -3988,7 +4551,7 @@ class Dashboard {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
             const d = await r.json();
-            if (!r.ok) throw new Error(d.error || 'שגיאה');
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
             this.showRelativesManager(candidateId);
         } catch (error) {
             alert('❌ ' + error.message);
@@ -4006,7 +4569,7 @@ class Dashboard {
                 }
             });
 
-            if (!response.ok) throw new Error('Error loading candidates');
+            if (!response.ok) throw new Error(this.t('err_load'));
 
             const candidates = await response.json();
 
@@ -4071,7 +4634,7 @@ class Dashboard {
         const statuses = ['registration', 'active', 'in_process', 'paused', 'married', 'archive', 'not_wanted'];
 
         container.innerHTML = `
-            <h3>סינון לפי סטטוס</h3>
+            <h3>${this.t('cs_filter_by_status')}</h3>
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 1.5rem;">
                 ${statuses.map(s => `
                     <button class="btn-primary" style="padding: 0.75rem;" onclick="dashboard.filterByStatus('${s}')">
@@ -4085,7 +4648,7 @@ class Dashboard {
 
     async filterByStatus(status) {
         const container = document.getElementById('statusFilterResults');
-        container.innerHTML = '<p>📋 טוען...</p>';
+        container.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch(`/api/candidates/by-status/${status}`, {
@@ -4098,7 +4661,7 @@ class Dashboard {
             const candidates = data.candidates || [];
 
             if (!candidates.length) {
-                container.innerHTML = `<p>אין מועמדים עם סטטוס: ${this.getStatusLabel(status)}</p>`;
+                container.innerHTML = `<p>${this.t('cs_none_status_pre')}${this.getStatusLabel(status)}</p>`;
                 return;
             }
 
@@ -4108,7 +4671,7 @@ class Dashboard {
                     <thead>
                         <tr>
                             <th>ID</th>
-                            <th>פעולות</th>
+                            <th>${this.t('actions_word')}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -4121,11 +4684,11 @@ class Dashboard {
                         <td>
                             <button class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.9rem; margin-left: 0.4rem;"
                                 onclick="dashboard.showStatusChanger('${c.candidateId}')">
-                                שנה סטטוס
+                                ${this.t('cs_change_status')}
                             </button>
                             <button class="btn-secondary" style="padding: 0.5rem 1rem; font-size: 0.9rem;"
                                 onclick="dashboard.showCandidateHistory('${c.candidateId}')">
-                                📜 היסטוריה
+                                ${this.t('hist_btn')}
                             </button>
                         </td>
                     </tr>
@@ -4149,14 +4712,14 @@ class Dashboard {
 
         contentContainer.innerHTML = `
             <div class="card">
-                <h2>🏛️ ארכיון וסטטוסים</h2>
-                <p style="color: #666; margin-bottom: 1.5rem;">בחר סטטוס כדי לצפות במועמדים, לשנות סטטוס או לראות היסטוריית שינויים.</p>
+                <h2>${this.t('nav_archive')}</h2>
+                <p style="color: #666; margin-bottom: 1.5rem;">${this.t('arch_intro')}</p>
 
                 <div id="statusOverview" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; margin-bottom: 2rem;">
-                    <p>📊 טוען מונים...</p>
+                    <p>${this.t('arch_loading_counts')}</p>
                 </div>
 
-                <h3 style="margin-bottom: 1rem;">סינון לפי סטטוס</h3>
+                <h3 style="margin-bottom: 1rem;">${this.t('cs_filter_by_status')}</h3>
                 <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 1.5rem;">
                     ${statuses.map(s => `
                         <button class="btn-primary" style="padding: 0.75rem;" onclick="dashboard.filterByStatus('${s}')">
@@ -4193,47 +4756,47 @@ class Dashboard {
             `).join('');
         } catch (error) {
             const overview = document.getElementById('statusOverview');
-            if (overview) overview.innerHTML = `<p style="color: red;">❌ שגיאה בטעינת מונים: ${error.message}</p>`;
+            if (overview) overview.innerHTML = `<p style="color: red;">❌ ${this.t('arch_counts_err_pre')}${error.message}</p>`;
         }
     }
 
     async showCandidateHistory(candidateId) {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📜 טוען היסטוריה...</p>';
+        contentContainer.innerHTML = `<p>${this.t('hist_loading')}</p>`;
 
         try {
             const response = await fetch(`/api/candidates/${candidateId}/history`, {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
             });
 
-            if (!response.ok) throw new Error('שגיאה בטעינת היסטוריה');
+            if (!response.ok) throw new Error(this.t('hist_load_err'));
 
             const history = await response.json();
 
             let html = `
                 <div class="card">
-                    <h2>📜 היסטוריית סטטוסים</h2>
-                    <p style="color: #666; margin-bottom: 1.5rem;">מועמד: ${candidateId.substring(0, 12)}...</p>
+                    <h2>${this.t('hist_title')}</h2>
+                    <p style="color: #666; margin-bottom: 1.5rem;">${this.t('hist_candidate_pre')}${candidateId.substring(0, 12)}...</p>
             `;
 
             if (!history.length) {
-                html += '<p>אין שינויי סטטוס מתועדים למועמד זה.</p>';
+                html += `<p>${this.t('hist_none')}</p>`;
             } else {
                 html += `
                     <table class="users-table" style="width: 100%;">
                         <thead>
                             <tr>
-                                <th>מ-</th>
-                                <th>אל</th>
-                                <th>סיבה</th>
-                                <th>הערות</th>
-                                <th>תאריך</th>
+                                <th>${this.t('hist_col_from')}</th>
+                                <th>${this.t('hist_col_to')}</th>
+                                <th>${this.t('reason_word')}</th>
+                                <th>${this.t('notes')}</th>
+                                <th>${this.t('hist_col_date')}</th>
                             </tr>
                         </thead>
                         <tbody>
                 `;
                 history.slice().reverse().forEach(h => {
-                    const date = h.changedAt ? new Date(h.changedAt).toLocaleString('he-IL') : '-';
+                    const date = h.changedAt ? new Date(h.changedAt).toLocaleString(this._locale()) : '-';
                     html += `
                         <tr>
                             <td>${this.getStatusLabel(h.oldStatus)}</td>
@@ -4248,7 +4811,7 @@ class Dashboard {
             }
 
             html += `
-                    <button class="btn-secondary" onclick="dashboard.showArchiveView()" style="margin-top: 1.5rem;">חזור</button>
+                    <button class="btn-secondary" onclick="dashboard.showArchiveView()" style="margin-top: 1.5rem;">${this.t('btn_back')}</button>
                 </div>
             `;
 
@@ -4264,26 +4827,26 @@ class Dashboard {
 
         container.innerHTML = `
             <div class="card">
-                <h2>🏷️ שנה סטטוס</h2>
-                <p style="margin-bottom: 1rem; color: #666;">מועמד: ${candidateId.substring(0, 12)}...</p>
+                <h2>${this.t('sc_title')}</h2>
+                <p style="margin-bottom: 1rem; color: #666;">${this.t('hist_candidate_pre')}${candidateId.substring(0, 12)}...</p>
                 <form id="statusChangeForm">
                     <div class="form-group">
-                        <label>סטטוס חדש:</label>
+                        <label>${this.t('sc_new_status')}</label>
                         <select id="newStatus" required>
-                            <option value="">בחר סטטוס</option>
+                            <option value="">${this.t('sc_pick_status')}</option>
                             ${statuses.map(s => `<option value="${s}">${this.getStatusLabel(s)}</option>`).join('')}
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>סיבה:</label>
-                        <input type="text" id="reason" placeholder="לדוגמא: מתוך בקשת מועמד">
+                        <label>${this.t('reason_word')}:</label>
+                        <input type="text" id="reason" placeholder="${this.t('sc_reason_ph')}">
                     </div>
                     <div class="form-group">
-                        <label>הערות:</label>
-                        <textarea id="notes" placeholder="הערות נוספות" rows="3"></textarea>
+                        <label>${this.t('notes')}:</label>
+                        <textarea id="notes" placeholder="${this.t('sc_notes_ph')}" rows="3"></textarea>
                     </div>
-                    <button type="submit" class="btn-primary">✅ עדכן סטטוס</button>
-                    <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">ביטול</button>
+                    <button type="submit" class="btn-primary">${this.t('sc_submit')}</button>
+                    <button type="button" class="btn-secondary" onclick="dashboard.showCandidatesView()" style="margin-right: 0.5rem;">${this.t('btn_cancel')}</button>
                 </form>
                 <div id="statusMessage"></div>
             </div>
@@ -4310,7 +4873,7 @@ class Dashboard {
 
                 if (!response.ok) throw new Error(data.error);
 
-                this.showMessage('סטטוס עודכן בהצלחה!', 'success', 'statusMessage');
+                this.showMessage(this.t('sc_updated'), 'success', 'statusMessage');
                 setTimeout(() => this.showCandidatesView(), 1500);
             } catch (error) {
                 this.showMessage(`❌ ${error.message}`, 'error', 'statusMessage');
@@ -4319,6 +4882,11 @@ class Dashboard {
     }
 
     getStatusLabel(status) {
+        if (typeof i18n !== 'undefined') {
+            const k = 'st_' + status;
+            const v = i18n.t(k);
+            if (v !== k) return v;
+        }
         const labels = {
             'registration': '📝 רישום',
             'active': '✅ פעיל',
@@ -4338,7 +4906,7 @@ class Dashboard {
         }
 
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📊 טוען סטטיסטיקות...</p>';
+        contentContainer.innerHTML = `<p>${this.t('stat_loading')}</p>`;
 
         try {
             const response = await fetch('/api/statistics/detailed', {
@@ -4347,54 +4915,54 @@ class Dashboard {
                 }
             });
 
-            if (!response.ok) throw new Error('שגיאה בטעינת סטטיסטיקות');
+            if (!response.ok) throw new Error(this.t('stat_load_err'));
 
             const stats = await response.json();
 
             let html = `
                 <div class="card">
-                    <h2>📊 סטטיסטיקות מערכת</h2>
+                    <h2>${this.t('stat_title')}</h2>
                     <hr style="margin: 1rem 0;">
 
-                    <h3>👫 מועמדים</h3>
+                    <h3>${this.t('nav_candidates')}</h3>
                     <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 2rem;">
                         <div style="background: #f0f4ff; padding: 1rem; border-radius: 5px; text-align: center;">
                             <div style="font-size: 2rem; font-weight: bold; color: #667eea;">${stats.candidates.total}</div>
-                            <div style="color: #666; margin-top: 0.5rem;">סה"כ מועמדים</div>
+                            <div style="color: #666; margin-top: 0.5rem;">${this.t('stat_total_candidates')}</div>
                         </div>
                         <div style="background: #d1fae5; padding: 1rem; border-radius: 5px; text-align: center;">
                             <div style="font-size: 2rem; font-weight: bold; color: #10b981;">${stats.candidates.withQuestionnaire}</div>
-                            <div style="color: #666; margin-top: 0.5rem;">השלימו שאלון</div>
+                            <div style="color: #666; margin-top: 0.5rem;">${this.t('stat_completed_q')}</div>
                         </div>
                         <div style="background: #fed7aa; padding: 1rem; border-radius: 5px; text-align: center;">
                             <div style="font-size: 2rem; font-weight: bold; color: #f59e0b;">${stats.candidates.completionRate}%</div>
-                            <div style="color: #666; margin-top: 0.5rem;">שיעור השלמה</div>
+                            <div style="color: #666; margin-top: 0.5rem;">${this.t('stat_completion_rate')}</div>
                         </div>
                     </div>
 
-                    <h3>💑 התאמות</h3>
+                    <h3>${this.t('nav_matches')}</h3>
                     <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 2rem;">
                         <div style="background: #f3e8ff; padding: 1rem; border-radius: 5px; text-align: center;">
                             <div style="font-size: 2rem; font-weight: bold; color: #a855f7;">${stats.matches.total}</div>
-                            <div style="color: #666; margin-top: 0.5rem;">סה"כ התאמות</div>
+                            <div style="color: #666; margin-top: 0.5rem;">${this.t('stat_total_matches')}</div>
                         </div>
                         <div style="background: #fee2e2; padding: 1rem; border-radius: 5px; text-align: center;">
                             <div style="font-size: 2rem; font-weight: bold; color: #ef4444;">${stats.matches.highQuality}</div>
-                            <div style="color: #666; margin-top: 0.5rem;">התאמות איכותיות</div>
+                            <div style="color: #666; margin-top: 0.5rem;">${this.t('stat_high_quality')}</div>
                         </div>
                         <div style="background: #e0e7ff; padding: 1rem; border-radius: 5px; text-align: center;">
                             <div style="font-size: 2rem; font-weight: bold; color: #6366f1;">${stats.matches.averagePercentage}%</div>
-                            <div style="color: #666; margin-top: 0.5rem;">ממוצע התאמה</div>
+                            <div style="color: #666; margin-top: 0.5rem;">${this.t('stat_avg_match')}</div>
                         </div>
                     </div>
 
-                    <h3>📈 חלוקת סטטוסים</h3>
+                    <h3>${this.t('stat_status_dist')}</h3>
                     <table class="users-table" style="width: 100%; margin-bottom: 2rem;">
                         <thead>
                             <tr>
-                                <th>סטטוס</th>
-                                <th>כמות</th>
-                                <th>אחוז</th>
+                                <th>${this.t('status_word')}</th>
+                                <th>${this.t('stat_count')}</th>
+                                <th>${this.t('stat_percent')}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -4420,29 +4988,266 @@ class Dashboard {
                         </tbody>
                     </table>
 
-                    <h3>👥 משתמשים</h3>
+                    <h3>${this.t('nav_users')}</h3>
                     <div style="background: #f9fafb; padding: 1rem; border-radius: 5px; margin-bottom: 1rem;">
-                        <p><strong>סה"כ משתמשים:</strong> ${stats.users.total}</p>
+                        <p><strong>${this.t('stat_total_users')}:</strong> ${stats.users.total}</p>
                         ${Object.entries(stats.users.byType).map(([type, count]) => `
                             <p style="margin: 0.5rem 0;">• ${this.getUserTypeLabel(type)}: ${count}</p>
                         `).join('')}
                     </div>
 
                     <p style="margin-top: 1rem; color: #999; font-size: 0.9rem;">
-                        ✅ עדכון אחרון: ${new Date(stats.timestamp).toLocaleString('he-IL')}
+                        ${this.t('stat_last_update')}${new Date(stats.timestamp).toLocaleString(this._locale())}
                     </p>
                 </div>
             `;
 
             contentContainer.innerHTML = html;
         } catch (error) {
-            contentContainer.innerHTML = `<p style="color: red;">❌ שגיאה: ${error.message}</p>`;
+            contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
         }
+    }
+
+    // ===== Wording editor (admin "edit mode" for UI text) =====
+    showUiTextManager() {
+        const T = (k) => this.t(k);
+        const lang = (typeof i18n !== 'undefined') ? i18n.lang : 'he';
+        const keys = (typeof i18n !== 'undefined') ? i18n.allKeys() : [];
+        const esc = (s) => this._esc(s).replace(/"/g, '&quot;');
+
+        const rows = keys.map(k => {
+            const he = i18n.baseText('he', k);
+            const cur = i18n.effective(lang, k);
+            const search = (k + ' ' + he + ' ' + cur).toLowerCase();
+            return `
+                <div class="uitext-row" data-search="${esc(search)}" style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem; align-items:center; padding:.45rem .3rem; border-bottom:1px solid #f0f0f0;">
+                    <div style="color:#555; font-size:.9rem;">${this._esc(he) || `<span style="color:#bbb;">(${k})</span>`}</div>
+                    <input type="text" class="uitext-input" data-key="${esc(k)}" value="${esc(cur)}" dir="auto" style="width:100%; padding:.35rem .5rem;">
+                </div>`;
+        }).join('');
+
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${T('nav_ui_text')}</h2>
+                <p style="color:#555;">${T('uitext_intro')}</p>
+                <input type="text" id="uitextSearch" placeholder="${T('uitext_search_ph')}" style="width:100%; padding:.5rem; margin:.5rem 0;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:.6rem; font-weight:700; color:#764ba2; padding:.3rem; border-bottom:2px solid #eee;">
+                    <div>${T('uitext_reference')}</div><div>${T('uitext_current_lang')} (${i18n.langName(lang)})</div>
+                </div>
+                <div id="uitextList" style="max-height:60vh; overflow:auto;">${rows}</div>
+                <p id="uitextCount" style="color:#888; font-size:.85rem; margin:.4rem 0;">${T('uitext_count_pre')}${keys.length}${T('uitext_count_post')}</p>
+                <button class="btn-primary" onclick="dashboard.saveUiText()">${T('uitext_save')}</button>
+                <div id="uitextMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+
+        const search = document.getElementById('uitextSearch');
+        search.addEventListener('input', () => {
+            const q = search.value.trim().toLowerCase();
+            let shown = 0;
+            document.querySelectorAll('#uitextList .uitext-row').forEach(row => {
+                const match = !q || row.dataset.search.includes(q);
+                row.style.display = match ? '' : 'none';
+                if (match) shown++;
+            });
+            document.getElementById('uitextCount').textContent = `${T('uitext_count_pre')}${shown}${T('uitext_count_post')}`;
+        });
+    }
+
+    async saveUiText() {
+        const lang = (typeof i18n !== 'undefined') ? i18n.lang : 'he';
+        // Start from existing overrides so other languages are preserved.
+        const overrides = JSON.parse(JSON.stringify(i18n.overrides || {}));
+        const forLang = {};
+        document.querySelectorAll('#uitextList .uitext-input').forEach(inp => {
+            const key = inp.dataset.key;
+            const val = inp.value;
+            const base = i18n.baseText(lang, key);
+            // Store an override only when the admin changed the text; empty / equal-to-default = revert.
+            if (val !== '' && val !== base) forLang[key] = val;
+        });
+        overrides[lang] = forLang;
+        try {
+            const res = await fetch('/api/ui-overrides', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify({ overrides })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || this.t('err_save'));
+            i18n.overrides = data.overrides || overrides;
+            this.showMessage(this.t('uitext_saved'), 'success', 'uitextMsg');
+            // Re-render chrome so changes show immediately.
+            this.setupUI(); this.buildNavigation();
+        } catch (e) { this.showMessage(e.message, 'error', 'uitextMsg'); }
+    }
+
+    // ===== In-context wording edit mode (click any on-screen text to fix it) =====
+    toggleWordingEdit() {
+        this.wordingEdit = !this.wordingEdit;
+        document.body.classList.toggle('wording-edit', this.wordingEdit);
+        const eb = document.getElementById('wordingEditBtn');
+        if (eb) { eb.textContent = this.wordingEdit ? this.t('em_on') : this.t('em_toggle'); eb.style.background = this.wordingEdit ? '#764ba2' : ''; eb.style.color = this.wordingEdit ? '#fff' : ''; }
+        // one-time hover style
+        if (this.wordingEdit && !document.getElementById('wordingEditStyle')) {
+            const st = document.createElement('style');
+            st.id = 'wordingEditStyle';
+            st.textContent = 'body.wording-edit #contentContainer *:hover{outline:1px dashed #764ba2; cursor:pointer;}';
+            document.head.appendChild(st);
+        }
+        // delegated click handler (bound once, gated by this.wordingEdit)
+        if (!this._wordingHandler) {
+            this._wordingHandler = (e) => {
+                if (!this.wordingEdit) return;
+                const txt = (e.target.textContent || '').trim();
+                if (!txt || txt.length > 200) return;
+                const lang = i18n.lang;
+                const map = {};
+                i18n.allKeys().forEach(k => { const v = i18n.effective(lang, k); if (v && map[v] === undefined) map[v] = k; });
+                const key = map[txt];
+                if (!key) return;                 // not a directly-editable label — ignore
+                e.preventDefault(); e.stopPropagation();
+                this._openWordingPopup(key, e.clientX, e.clientY);
+            };
+            const cc = document.getElementById('contentContainer');
+            if (cc) cc.addEventListener('click', this._wordingHandler, true);
+        }
+        if (!this.wordingEdit) this._closeWordingPopup();
+    }
+
+    _closeWordingPopup() { const p = document.getElementById('wordingPopup'); if (p) p.remove(); }
+
+    _openWordingPopup(key, x, y) {
+        this._closeWordingPopup();
+        const lang = i18n.lang;
+        const cur = i18n.effective(lang, key);
+        const pop = document.createElement('div');
+        pop.id = 'wordingPopup';
+        pop.style.cssText = 'position:fixed; z-index:99999; background:#fff; border:2px solid #764ba2; border-radius:8px; padding:.6rem; box-shadow:0 8px 24px rgba(0,0,0,.25); width:min(420px,92vw);';
+        pop.style.top = Math.min((y || 80) + 8, window.innerHeight - 150) + 'px';
+        pop.style.insetInlineStart = Math.min(Math.max((x || 40) - 200, 8), window.innerWidth - 8) + 'px';
+        pop.innerHTML = `
+            <div style="font-size:.72rem; color:#999; margin-bottom:.3rem;">${this._esc(key)} · ${i18n.langName(lang)}</div>
+            <input id="wordingInput" dir="auto" style="width:100%; padding:.45rem; box-sizing:border-box;" value="${this._esc(cur).replace(/"/g, '&quot;')}">
+            <div style="display:flex; gap:.4rem; margin-top:.45rem; justify-content:flex-end;">
+                <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard._closeWordingPopup()">${this.t('btn_cancel')}</button>
+                <button class="btn-primary" style="font-size:.8rem;" onclick="dashboard.saveWordingInline('${this._esc(key).replace(/'/g, "\\'")}')">${this.t('save_word')}</button>
+            </div>`;
+        document.body.appendChild(pop);
+        const inp = document.getElementById('wordingInput');
+        inp.focus(); inp.select();
+        inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') this.saveWordingInline(key); if (ev.key === 'Escape') this._closeWordingPopup(); });
+    }
+
+    async saveWordingInline(key) {
+        const val = document.getElementById('wordingInput').value;
+        const lang = i18n.lang;
+        const overrides = JSON.parse(JSON.stringify(i18n.overrides || {}));
+        overrides[lang] = overrides[lang] || {};
+        const base = i18n.baseText(lang, key);
+        if (val !== '' && val !== base) overrides[lang][key] = val; else delete overrides[lang][key];
+        try {
+            const res = await fetch('/api/ui-overrides', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ overrides }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || this.t('err_save'));
+            i18n.overrides = data.overrides || overrides;
+            this._closeWordingPopup();
+            // re-render chrome + current view so the change shows immediately
+            this.setupUI(); this.buildNavigation(); this.switchView(this.currentView || 'home');
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    // ===== Field manager (part 2: edit the profile-field schema) =====
+    async showFieldManager() {
+        if (!this.profileFields) await this.loadProfileFields();
+        this._fieldDraft = JSON.parse(JSON.stringify(this.profileFields || []));
+        this._renderFieldManager();
+    }
+
+    _fmTypeOptions(cur) {
+        return ['text', 'tel', 'date', 'number', 'select'].map(t => `<option value="${t}" ${cur === t ? 'selected' : ''}>${this.t('ft_' + t)}</option>`).join('');
+    }
+
+    _renderFieldManager() {
+        const T = (k) => this.t(k);
+        const d = this._fieldDraft || [];
+        const grid = 'display:grid; grid-template-columns:auto 1.5fr .9fr .9fr auto auto; gap:.4rem; align-items:center;';
+        const rows = d.map((f, i) => {
+            const labelCell = f.protected
+                ? `<span>${this._esc(this._pfLabel(f))}</span>`
+                : `<input type="text" value="${this._esc(f.label || '').replace(/"/g, '&quot;')}" onchange="dashboard.fmSet(${i},'label',this.value)" style="width:100%;">`;
+            const optsCell = (f.type === 'select' && !f.protected)
+                ? `<div style="margin-top:.25rem;"><input type="text" placeholder="${T('fm_options')}" value="${this._esc((f.options || []).join(', ')).replace(/"/g, '&quot;')}" onchange="dashboard.fmSet(${i},'options',this.value)" style="width:100%; font-size:.85rem;"></div>`
+                : '';
+            return `<div style="${grid} padding:.4rem .2rem; border-bottom:1px solid #f0f0f0;">
+                <div style="display:flex; flex-direction:column; gap:.15rem;">
+                    <button class="btn-secondary" style="font-size:.7rem; padding:.05rem .4rem;" onclick="dashboard.fmMove(${i},-1)">▲</button>
+                    <button class="btn-secondary" style="font-size:.7rem; padding:.05rem .4rem;" onclick="dashboard.fmMove(${i},1)">▼</button>
+                </div>
+                <div>${labelCell} <small style="color:#bbb;">${this._esc(f.key)}</small>${optsCell}</div>
+                <select onchange="dashboard.fmSetType(${i},this.value)" ${f.protected ? 'disabled' : ''}>${this._fmTypeOptions(f.type)}</select>
+                <input type="text" value="${this._esc(f.group || '').replace(/"/g, '&quot;')}" onchange="dashboard.fmSet(${i},'group',this.value)" title="${T('fm_group')}">
+                <label style="display:flex; align-items:center; gap:.2rem; font-size:.8rem;"><input type="checkbox" ${f.required ? 'checked' : ''} onchange="dashboard.fmSet(${i},'required',this.checked)"> ${T('fm_required')}</label>
+                ${f.protected ? '<span title="core">🔒</span>' : `<button class="btn-secondary" style="background:#dc2626; color:#fff; font-size:.8rem;" onclick="dashboard.fmDelete(${i})">🗑️</button>`}
+            </div>`;
+        }).join('');
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${T('nav_field_manager')}</h2>
+                <p style="color:#555;">${T('fm_intro')}</p>
+                <div style="${grid} font-weight:700; color:#764ba2; padding:.2rem; border-bottom:2px solid #eee;">
+                    <div></div><div>${T('fm_new_label')}</div><div>${T('fm_type')}</div><div>${T('fm_group')}</div><div>${T('fm_required')}</div><div></div>
+                </div>
+                <div>${rows}</div>
+                <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin:1rem 0;">
+                    <h3 style="margin-top:0;">${T('fm_add_title')}</h3>
+                    <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:end;">
+                        <div><label style="font-size:.85rem;">${T('fm_new_key')}</label><input id="fmNewKey" placeholder="hobby" style="direction:ltr;"></div>
+                        <div><label style="font-size:.85rem;">${T('fm_new_label')}</label><input id="fmNewLabel"></div>
+                        <div><label style="font-size:.85rem;">${T('fm_type')}</label><select id="fmNewType">${this._fmTypeOptions('text')}</select></div>
+                        <div><label style="font-size:.85rem;">${T('fm_group')}</label><input id="fmNewGroup" value="custom"></div>
+                        <button class="btn-secondary" onclick="dashboard.fmAddField()">${T('fm_add_btn')}</button>
+                    </div>
+                </div>
+                <button class="btn-primary" onclick="dashboard.fmSave()">${T('fm_save')}</button>
+                <div id="fmMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+    }
+
+    fmMove(i, dir) { const d = this._fieldDraft, j = i + dir; if (j < 0 || j >= d.length) return;[d[i], d[j]] = [d[j], d[i]]; this._renderFieldManager(); }
+    fmSet(i, prop, value) {
+        const f = this._fieldDraft[i]; if (!f) return;
+        if (prop === 'options') f.options = String(value).split(',').map(s => s.trim()).filter(Boolean);
+        else f[prop] = value;
+    }
+    fmSetType(i, value) { const f = this._fieldDraft[i]; if (!f || f.protected) return; f.type = value; if (value === 'select' && !Array.isArray(f.options)) f.options = []; this._renderFieldManager(); }
+    fmDelete(i) { const f = this._fieldDraft[i]; if (!f || f.protected) return; this._fieldDraft.splice(i, 1); this._renderFieldManager(); }
+    fmAddField() {
+        const key = (document.getElementById('fmNewKey').value || '').trim();
+        const label = (document.getElementById('fmNewLabel').value || '').trim();
+        const type = document.getElementById('fmNewType').value;
+        const group = (document.getElementById('fmNewGroup').value || 'custom').trim() || 'custom';
+        if (!/^[A-Za-z][A-Za-z0-9]*$/.test(key)) { this.showMessage(this.t('fm_key_invalid'), 'error', 'fmMsg'); return; }
+        if ((this._fieldDraft || []).some(f => f.key === key)) { this.showMessage(this.t('fm_key_exists'), 'error', 'fmMsg'); return; }
+        const nf = { key, label: label || key, type, group, required: false, protected: false };
+        if (type === 'select') nf.options = [];
+        this._fieldDraft.push(nf);
+        this._renderFieldManager();
+    }
+    async fmSave() {
+        try {
+            const res = await fetch('/api/profile-fields', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ fields: this._fieldDraft }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || this.t('err_save'));
+            this.profileFields = data.fields || this._fieldDraft;
+            this._fieldDraft = JSON.parse(JSON.stringify(this.profileFields));
+            this.showMessage(this.t('fm_saved'), 'success', 'fmMsg');
+            this._renderFieldManager();
+        } catch (e) { this.showMessage(e.message, 'error', 'fmMsg'); }
     }
 
     async showMyCandidateProfile() {
         const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען פרופיל...</p>';
+        contentContainer.innerHTML = `<p>${this.t('mcp_loading')}</p>`;
         try {
             const resp = await fetch('/api/candidates/me', {
                 headers: { 'Authorization': `Bearer ${auth.getToken()}` }
@@ -4452,11 +5257,11 @@ class Dashboard {
                 if (resp.status === 404) {
                     contentContainer.innerHTML = `
                         <div class="card">
-                            <h2>👤 הפרופיל שלי</h2>
-                            <p style="color:#888;">פרופיל מועמד עדיין לא נוצר עבורך במערכת. פנה למנהל.</p>
+                            <h2>${this.t('mcp_title')}</h2>
+                            <p style="color:#888;">${this.t('mcp_no_profile')}</p>
                         </div>`;
                 } else {
-                    throw new Error(err.error || 'שגיאה');
+                    throw new Error(err.error || this.t('err_generic'));
                 }
                 return;
             }
@@ -4466,19 +5271,19 @@ class Dashboard {
 
             contentContainer.innerHTML = `
                 <div class="card">
-                    <h2>👤 הפרופיל שלי</h2>
+                    <h2>${this.t('mcp_title')}</h2>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:1.5rem;">
-                        <p><strong>שם:</strong> ${d.firstName || ''} ${d.lastName || ''}</p>
-                        <p><strong>טלפון:</strong> ${d.phone || '-'}</p>
-                        <p><strong>פלאפון:</strong> ${d.cellPhone || '-'}</p>
-                        <p><strong>אימייל:</strong> ${d.email || '-'}</p>
-                        <p><strong>תאריך לידה:</strong> ${d.birthDate || '-'}</p>
-                        <p><strong>עיר:</strong> ${d.city || '-'}</p>
+                        <p><strong>${this.t('name_word')}:</strong> ${d.firstName || ''} ${d.lastName || ''}</p>
+                        <p><strong>${this.t('phone')}:</strong> ${d.phone || '-'}</p>
+                        <p><strong>${this.t('pf_cellPhone')}:</strong> ${d.cellPhone || '-'}</p>
+                        <p><strong>${this.t('email')}:</strong> ${d.email || '-'}</p>
+                        <p><strong>${this.t('birth_date')}:</strong> ${d.birthDate || '-'}</p>
+                        <p><strong>${this.t('pf_city')}:</strong> ${d.city || '-'}</p>
                     </div>
                     <div style="background:${hasQ ? '#d1fae5' : '#fef3c7'}; padding:1rem; border-radius:5px; margin-bottom:1.5rem; border-right:4px solid ${hasQ ? '#10b981' : '#f59e0b'};">
-                        <strong>שאלון:</strong> ${hasQ ? `✅ הושלם ב-${new Date(c.questionnaire.completedAt).toLocaleDateString('he-IL')}` : '⏳ טרם הושלם'}
+                        <strong>${this.t('part_questionnaire')}:</strong> ${hasQ ? `${this.t('mcp_q_done_pre')}${new Date(c.questionnaire.completedAt).toLocaleDateString(this._locale())}` : this.t('mcp_q_not_done')}
                     </div>
-                    <button class="btn-primary" onclick="dashboard.switchView('questionnaire')">📝 לשאלון</button>
+                    <button class="btn-primary" onclick="dashboard.switchView('questionnaire')">${this.t('mcp_to_q')}</button>
                 </div>
             `;
         } catch (err) {
@@ -4490,66 +5295,357 @@ class Dashboard {
         const contentContainer = document.getElementById('contentContainer');
         contentContainer.innerHTML = `
             <div class="card">
-                <h2>📝 שאלון</h2>
-                <p style="margin-bottom:1.5rem; color:#555;">מילוי השאלון הוא שלב חשוב בתהליך השידוכים. מומלץ למלא אותו בסביבה שקטה ולהקדיש לו זמן מספיק.</p>
+                <h2>${this.t('ql_title')}</h2>
+                <p style="margin-bottom:1.5rem; color:#555;">${this.t('ql_intro')}</p>
                 <div style="background:#f0f4ff; padding:1.5rem; border-radius:8px; border-right:4px solid #667eea; margin-bottom:1.5rem;">
-                    <p style="margin:0 0 0.5rem;"><strong>⏱️ זמן משוער:</strong> 5-6 שעות</p>
-                    <p style="margin:0 0 0.5rem;"><strong>💾 שמירה אוטומטית:</strong> התשובות נשמרות תוך כדי מילוי</p>
-                    <p style="margin:0;"><strong>↩️ המשך ממקום עצירה:</strong> ניתן לחזור ולהמשיך בכל עת</p>
+                    <p style="margin:0 0 0.5rem;"><strong>${this.t('ql_time')}</strong> ${this.t('ql_time_val')}</p>
+                    <p style="margin:0 0 0.5rem;"><strong>${this.t('ql_autosave')}</strong> ${this.t('ql_autosave_val')}</p>
+                    <p style="margin:0;"><strong>${this.t('ql_resume')}</strong> ${this.t('ql_resume_val')}</p>
                 </div>
-                <a href="/questionnaire.html" class="btn-primary" style="display:inline-block; text-decoration:none;">▶️ פתח את השאלון</a>
+                <a href="/questionnaire.html" class="btn-primary" style="display:inline-block; text-decoration:none;">${this.t('ql_open')}</a>
             </div>
         `;
     }
 
+    // ===== Candidate offers tab — all offers, limited view of the other side,
+    // status + history, and a request-status-change control (needs approval). =====
     async showOffersView() {
-        const contentContainer = document.getElementById('contentContainer');
-        contentContainer.innerHTML = '<p>📋 טוען הצעות...</p>';
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>${this.t('off_loading')}</p>`;
+        const T = (k) => this.t(k);
+        const H = { 'Authorization': `Bearer ${auth.getToken()}` };
+        let mine = { offers: [], statuses: [] }, toApprove = { offers: [] };
         try {
-            const resp = await fetch('/api/candidates/me', {
-                headers: { 'Authorization': `Bearer ${auth.getToken()}` }
-            });
-            if (!resp.ok) {
-                contentContainer.innerHTML = `<div class="card"><h2>💌 הצעות שידוך</h2><p style="color:#888;">פרופיל מועמד לא נמצא. פנה למנהל.</p></div>`;
-                return;
-            }
-            const c = await resp.json();
-            const offers = c.offers || [];
-
-            if (!offers.length) {
-                contentContainer.innerHTML = `
-                    <div class="card">
-                        <h2>💌 הצעות שידוך</h2>
-                        <p style="color:#888; margin-top:1rem;">אין הצעות שידוך כרגע. ברגע שמישהו ימצא עבורך התאמה, ההצעות יופיעו כאן.</p>
-                    </div>`;
-                return;
-            }
-
-            const offerRows = offers.map(o => `
-                <div style="background:#f9fafb; padding:1rem; border-radius:5px; margin-bottom:0.75rem; border-right:4px solid ${o.status === 'pending' ? '#f59e0b' : o.status === 'accepted' ? '#10b981' : '#ef4444'};">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <div>
-                            <strong>${o.matchedName || 'הצעה'}</strong>
-                            <span style="margin-right:1rem; color:#888; font-size:0.85rem;">${new Date(o.createdAt).toLocaleDateString('he-IL')}</span>
-                        </div>
-                        <span style="padding:0.3rem 0.75rem; border-radius:20px; font-size:0.85rem;
-                            background:${o.status === 'pending' ? '#fef3c7' : o.status === 'accepted' ? '#d1fae5' : '#fee2e2'};
-                            color:${o.status === 'pending' ? '#92400e' : o.status === 'accepted' ? '#065f46' : '#991b1b'};">
-                            ${o.status === 'pending' ? '⏳ ממתין' : o.status === 'accepted' ? '✅ התקבל' : '❌ סורב'}
-                        </span>
-                    </div>
-                    ${o.notes ? `<p style="margin-top:0.5rem; color:#555; font-size:0.9rem;">${o.notes}</p>` : ''}
-                </div>
-            `).join('');
-
-            contentContainer.innerHTML = `
-                <div class="card">
-                    <h2>💌 הצעות שידוך (${offers.length})</h2>
-                    <div style="margin-top:1rem;">${offerRows}</div>
-                </div>`;
+            const [r1, r2] = await Promise.all([
+                fetch('/api/offers/me', { headers: H }),
+                fetch('/api/offers/pending-approval', { headers: H }),
+            ]);
+            if (r1.ok) mine = await r1.json();
+            if (r2.ok) toApprove = await r2.json();
         } catch (err) {
-            contentContainer.innerHTML = `<p style="color:red;">❌ ${err.message}</p>`;
+            cc.innerHTML = `<p style="color:red;">❌ ${err.message}</p>`;
+            return;
         }
+        this._offerStatuses = mine.statuses || this._offerStatuses || [];
+        const myOffers = mine.offers || [];
+        const pending = toApprove.offers || [];
+        if (!myOffers.length && !pending.length) {
+            cc.innerHTML = `<div class="card"><h2>${T('off_title')}</h2><p style="color:#888; margin-top:1rem;">${T('off_none')}</p></div>`;
+            return;
+        }
+        const approveSection = pending.length ? `
+            <h3 style="color:#92400e; border-bottom:1px solid #fde68a;">⏳ ${T('off_to_approve_title')} (${pending.length})</h3>
+            ${pending.map(o => this._offerApprovalCardHtml(o)).join('')}` : '';
+        const mySection = myOffers.length ? `
+            <h3 style="color:#764ba2; border-bottom:1px solid #eee; ${pending.length ? 'margin-top:1.5rem;' : ''}">${T('off_my_title')} (${myOffers.length})</h3>
+            ${myOffers.map(o => this._offerCardHtml(o)).join('')}` : '';
+        cc.innerHTML = `<div class="card"><h2>${T('off_title')}</h2><div style="margin-top:1rem;">${approveSection}${mySection}</div></div>`;
+    }
+
+    _offerApprovalCardHtml(o) {
+        const esc = (s) => this._esc(s);
+        const p = o.pendingChange || {};
+        return `
+            <div style="border:1px solid #fde68a; background:#fffbeb; border-radius:8px; padding:.8rem; margin-bottom:.6rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong>${esc(o.candidateAName)} ↔ ${esc(o.candidateBName)}</strong>
+                    ${this._offerStatusBadge(o.status)}
+                </div>
+                <div style="margin:.4rem 0; font-size:.9rem; color:#555;">${this.t('off_requested_by')}: ${esc(p.requestedByName)} → «${this.t(this._offerStatusMeta(p.requestedStatus)[0])}»${p.note ? ' · ' + esc(p.note) : ''}</div>
+                <div style="display:flex; gap:.4rem;">
+                    <button class="btn-secondary" style="font-size:.85rem; background:#059669; color:#fff;" onclick="dashboard.approveOfferInTab('${o.offerId}')">${this.t('off_approve')}</button>
+                    <button class="btn-secondary" style="font-size:.85rem;" onclick="dashboard.rejectOfferInTab('${o.offerId}')">${this.t('off_reject')}</button>
+                </div>
+            </div>`;
+    }
+    async approveOfferInTab(id) { await this._offerTabAction(`/api/offers/${id}/approve`, 'POST'); }
+    async rejectOfferInTab(id) { await this._offerTabAction(`/api/offers/${id}/reject`, 'POST'); }
+    async _offerTabAction(url, method) {
+        try {
+            const r = await fetch(url, { method, headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (!r.ok) throw new Error((await r.json()).error || this.t('err_generic'));
+            this.showOffersView();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    _offerStatusMeta(s) {
+        const m = {
+            active: ['off_st_active', '#10b981', '#d1fae5', '#065f46'],
+            in_process: ['off_st_in_process', '#3b82f6', '#dbeafe', '#1e40af'],
+            interested_check: ['off_st_interested_check', '#8b5cf6', '#ede9fe', '#5b21b6'],
+            not_suitable: ['off_st_not_suitable', '#f59e0b', '#fef3c7', '#92400e'],
+            rejected: ['off_st_rejected', '#ef4444', '#fee2e2', '#991b1b'],
+            archived: ['off_st_archived', '#6b7280', '#f3f4f6', '#374151'],
+        };
+        return m[s] || ['off_st_active', '#6b7280', '#f3f4f6', '#374151'];
+    }
+    _offerStatusBadge(s) {
+        const [k, , bg, fg] = this._offerStatusMeta(s);
+        return `<span style="padding:.3rem .75rem; border-radius:20px; font-size:.85rem; background:${bg}; color:${fg};">${this.t(k)}</span>`;
+    }
+    _offerCardHtml(o) {
+        const esc = (s) => this._esc(s);
+        const side = o.otherSide || {};
+        const meta = this._offerStatusMeta(o.status);
+        const pend = o.pendingChange;
+        const hist = (o.statusHistory || []).map(h => `<div style="font-size:.8rem; color:#888; border-top:1px solid #f0f0f0; padding:.25rem 0;">${this.t(this._offerStatusMeta(h.status)[0])} · ${new Date(h.at).toLocaleDateString(this._locale())}${h.note ? ' · ' + esc(h.note) : ''}</div>`).join('');
+        const statusOpts = (this._offerStatuses || []).map(s => `<option value="${s}">${this.t(this._offerStatusMeta(s)[0])}</option>`).join('');
+        return `
+            <div style="border:1px solid #e5e7eb; border-inline-start:4px solid ${meta[1]}; border-radius:8px; padding:1rem; margin-bottom:.8rem; background:#fff;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="display:flex; align-items:center; gap:.5rem;">
+                        ${side.hasPhoto ? `<img src="/api/offers/${o.offerId}/photo?token=${auth.getToken()}" style="width:46px; height:46px; border-radius:50%; object-fit:cover;" onerror="this.style.display='none'">` : ''}
+                        <strong>${esc(side.firstName)} ${esc(side.lastName)}</strong>
+                    </span>
+                    ${this._offerStatusBadge(o.status)}
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:.3rem; margin:.5rem 0; color:#555; font-size:.9rem;">
+                    ${side.age != null ? `<div><strong>${this.t('off_age')}:</strong> ${side.age}</div>` : ''}
+                    ${side.maritalStatus ? `<div><strong>${this.t('off_marital')}:</strong> ${esc(side.maritalStatus)}</div>` : ''}
+                    ${side.city ? `<div><strong>${this.t('pf_city')}:</strong> ${esc(side.city)}</div>` : ''}
+                    ${(side.fatherName || side.motherName) ? `<div><strong>${this.t('off_parents')}:</strong> ${esc(side.fatherName)}${side.motherName ? ' / ' + esc(side.motherName) : ''}</div>` : ''}
+                    ${side.numberOfChildren ? `<div><strong>${this.t('off_children')}:</strong> ${esc(side.numberOfChildren)}</div>` : ''}
+                </div>
+                ${pend ? `<div style="background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:.4rem .6rem; font-size:.85rem; color:#92400e; margin:.4rem 0;">⏳ ${this.t('off_pending_change')} «${this.t(this._offerStatusMeta(pend.requestedStatus)[0])}»</div>` : `
+                <div style="display:flex; gap:.4rem; align-items:end; margin-top:.5rem; flex-wrap:wrap;">
+                    <div><label style="font-size:.8rem; display:block;">${this.t('off_request_change')}</label><select id="offSt_${o.offerId}" style="padding:.35rem;">${statusOpts}</select></div>
+                    <input id="offNote_${o.offerId}" placeholder="${this.t('off_note_ph')}" style="padding:.35rem; flex:1; min-width:120px;">
+                    <button class="btn-secondary" style="font-size:.85rem;" onclick="dashboard.requestOfferStatus('${o.offerId}')">${this.t('off_request_btn')}</button>
+                </div>`}
+                ${hist ? `<details style="margin-top:.5rem;"><summary style="cursor:pointer; font-size:.85rem; color:#667eea;">${this.t('off_history')}</summary>${hist}</details>` : ''}
+            </div>`;
+    }
+    async requestOfferStatus(offerId) {
+        const status = document.getElementById('offSt_' + offerId)?.value;
+        const note = document.getElementById('offNote_' + offerId)?.value || '';
+        try {
+            const r = await fetch(`/api/offers/${offerId}/request-status`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ status, note }) });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showOffersView();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    // ===== Staff offer management: create offers, approve/reject candidate
+    // status requests, set status directly, and configure the approver. =====
+    async showOfferManager() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>${this.t('loading_short')}</p>`;
+        const H = { 'Authorization': `Bearer ${auth.getToken()}` };
+        let offers = [], cands = [], settings = {};
+        try {
+            [offers, cands, settings] = await Promise.all([
+                fetch('/api/offers', { headers: H }).then(r => r.json()).then(d => d.offers || []),
+                fetch('/api/candidates', { headers: H }).then(r => r.json()).then(d => Array.isArray(d) ? d : (d.candidates || [])),
+                fetch('/api/offer-settings', { headers: H }).then(r => r.json()),
+            ]);
+        } catch {}
+        const esc = (s) => this._esc(s);
+        const candName = (c) => { const d = c.personalDetails || {}; return `${d.firstName || ''} ${d.lastName || ''}`.trim() || c.candidateId; };
+        const candOpts = cands.map(c => `<option value="${c.candidateId}">${esc(candName(c))}</option>`).join('');
+        const levels = ['matchmaker', 'senior_matchmaker', 'main_admin'];
+        const levelOpts = (sel) => levels.map(l => `<option value="${l}" ${sel === l ? 'selected' : ''}>${this.getUserTypeLabel(l)}</option>`).join('');
+        const statusSel = (id) => `<select id="${id}">${['active', 'in_process', 'interested_check', 'not_suitable', 'rejected', 'archived'].map(s => `<option value="${s}">${this.t(this._offerStatusMeta(s)[0])}</option>`).join('')}</select>`;
+        const isMain = auth.getUser().userType === 'main_admin';
+        const rows = offers.map(o => {
+            const p = o.pendingChange;
+            return `<div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.6rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong>${esc(o.candidateAName)} ↔ ${esc(o.candidateBName)}</strong>
+                    ${this._offerStatusBadge(o.status)}
+                </div>
+                ${(o.assignedAName || o.assignedBName) ? `<div style="font-size:.78rem; color:#888; margin-top:.2rem;">${this.t('off_assigned')}: ${esc(o.assignedAName) || '—'} / ${esc(o.assignedBName) || '—'}</div>` : ''}
+                ${p ? `<div style="background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:.4rem .6rem; margin:.4rem 0; font-size:.85rem;">
+                    ⏳ ${this.t('off_requested_by')}: ${esc(p.requestedByName)} → «${this.t(this._offerStatusMeta(p.requestedStatus)[0])}»${p.note ? ' · ' + esc(p.note) : ''}
+                    <div style="margin-top:.3rem; display:flex; gap:.4rem;">
+                        <button class="btn-secondary" style="font-size:.8rem; background:#059669; color:#fff;" onclick="dashboard.offerApprove('${o.offerId}')">${this.t('off_approve')}</button>
+                        <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.offerReject('${o.offerId}')">${this.t('off_reject')}</button>
+                    </div></div>` : ''}
+                <div style="display:flex; gap:.4rem; align-items:center; margin-top:.4rem;">
+                    ${statusSel('ostSet_' + o.offerId)}
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.offerSetStatus('${o.offerId}')">${this.t('off_save')}</button>
+                </div>
+            </div>`;
+        }).join('') || `<p style="color:#888;">${this.t('off_none')}</p>`;
+
+        cc.innerHTML = `<div class="card">
+            <h2>${this.t('off_mgr_title')}</h2>
+            <h3 style="color:#764ba2; border-bottom:1px solid #eee;">${this.t('off_create')}</h3>
+            <div style="display:flex; gap:.4rem; align-items:end; flex-wrap:wrap;">
+                <div><label style="font-size:.8rem; display:block;">${this.t('off_pick_a')}</label><select id="offNewA">${candOpts}</select></div>
+                <div><label style="font-size:.8rem; display:block;">${this.t('off_pick_b')}</label><select id="offNewB">${candOpts}</select></div>
+                <button class="btn-primary" onclick="dashboard.offerCreate()">${this.t('off_create')}</button>
+            </div>
+            <div id="offMgrMsg" style="margin:.4rem 0;"></div>
+            ${isMain ? `<h3 style="color:#764ba2; border-bottom:1px solid #eee; margin-top:1rem;">${this.t('off_global_default')} — ${this.t('off_approver_level')}</h3>
+            <div style="display:flex; gap:.4rem; align-items:center;"><select id="offGlobalLevel">${levelOpts(settings.defaultApproverLevel)}</select><button class="btn-secondary" onclick="dashboard.offerSaveGlobal()">${this.t('off_save')}</button></div>` : ''}
+            <h3 style="color:#764ba2; border-bottom:1px solid #eee; margin-top:1rem;">${this.t('off_per_candidate')}</h3>
+            <div style="display:flex; gap:.4rem; align-items:end; flex-wrap:wrap;">
+                <div><label style="font-size:.8rem; display:block;">${this.t('nav_candidates')}</label><select id="offPcCand">${candOpts}</select></div>
+                <div><label style="font-size:.8rem; display:block;">${this.t('off_approver_level')}</label><select id="offPcLevel">${levelOpts()}</select></div>
+                <button class="btn-secondary" onclick="dashboard.offerSavePerCandidate()">${this.t('off_save')}</button>
+            </div>
+            <div id="offPcMsg" style="margin:.4rem 0;"></div>
+            <h3 style="margin-top:1rem;">${this.t('off_title')} (${offers.length})</h3>
+            ${rows}
+        </div>`;
+    }
+    async offerCreate() {
+        const a = document.getElementById('offNewA')?.value, b = document.getElementById('offNewB')?.value;
+        if (!a || !b || a === b) { this.showMessage(this.t('off_pick_a') + ' / ' + this.t('off_pick_b'), 'error', 'offMgrMsg'); return; }
+        await this._offerAction('/api/offers', 'POST', { candidateAId: a, candidateBId: b }, 'offMgrMsg');
+    }
+    async offerApprove(id) { await this._offerAction(`/api/offers/${id}/approve`, 'POST', null); }
+    async offerReject(id) { await this._offerAction(`/api/offers/${id}/reject`, 'POST', null); }
+    async offerSetStatus(id) { await this._offerAction(`/api/offers/${id}/status`, 'PUT', { status: document.getElementById('ostSet_' + id)?.value }); }
+    async offerSaveGlobal() { await this._offerAction('/api/offer-settings', 'PUT', { defaultApproverLevel: document.getElementById('offGlobalLevel')?.value }); }
+    async offerSavePerCandidate() { await this._offerAction(`/api/candidates/${document.getElementById('offPcCand')?.value}/offer-approval`, 'PUT', { level: document.getElementById('offPcLevel')?.value }, 'offPcMsg'); }
+    async _offerAction(url, method, body, msgEl) {
+        try {
+            const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: body ? JSON.stringify(body) : undefined });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showOfferManager();
+        } catch (e) { if (msgEl) this.showMessage(e.message, 'error', msgEl); else alert('❌ ' + e.message); }
+    }
+
+    // ===== Financial questionnaire (companion / candidate) =====
+    async showFinancialQuestionnaire() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>${this.t('loading_short')}</p>`;
+        let fin = {};
+        try {
+            const r = await fetch('/api/candidates/me/financial', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (r.ok) fin = (await r.json()).financial || {};
+        } catch {}
+        const v = (k) => this._esc(fin[k] || '').replace(/"/g, '&quot;');
+        cc.innerHTML = `
+            <div class="card" style="max-width:640px;">
+                <h2>${this.t('fin_title')}</h2>
+                <p style="color:#555;">${this.t('fin_intro')}</p>
+                <div class="form-group"><label>${this.t('fin_commitment')}</label><input id="finCommitmentTotal" value="${v('commitmentTotal')}"></div>
+                <div class="form-group"><label>${this.t('fin_housing')}</label><input id="finHousing" value="${v('housing')}"></div>
+                <div class="form-group"><label>${this.t('fin_monthly')}</label><input id="finMonthlySupport" value="${v('monthlySupport')}"></div>
+                <div class="form-group"><label>${this.t('fin_years')}</label><input id="finSupportYears" value="${v('supportYears')}"></div>
+                <div class="form-group"><label>${this.t('notes')}</label><textarea id="finNotes" rows="3" style="width:100%;">${this._esc(fin.notes || '')}</textarea></div>
+                <button class="btn-primary" onclick="dashboard.saveFinancial()">${this.t('save_changes')}</button>
+                <div id="finMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+    }
+    async saveFinancial() {
+        const body = {
+            commitmentTotal: document.getElementById('finCommitmentTotal')?.value || '',
+            housing: document.getElementById('finHousing')?.value || '',
+            monthlySupport: document.getElementById('finMonthlySupport')?.value || '',
+            supportYears: document.getElementById('finSupportYears')?.value || '',
+            notes: document.getElementById('finNotes')?.value || '',
+        };
+        try {
+            const r = await fetch('/api/candidates/me/financial', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showMessage(this.t('fin_saved'), 'success', 'finMsg');
+        } catch (e) { this.showMessage(e.message, 'error', 'finMsg'); }
+    }
+
+    // ===== Companion (sub-account) management — staff, from the candidate profile =====
+    async showCompanionsManager(candidateId) {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>${this.t('loading_short')}</p>`;
+        let comps = [];
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/companions`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (r.ok) comps = (await r.json()).companions || [];
+        } catch {}
+        const esc = (s) => this._esc(s);
+        const isMain = auth.getUser().userType === 'main_admin';
+        const rows = comps.length ? comps.map(c => {
+            const pending = (c.approvalStatus || 'pending') !== 'approved';
+            const badge = pending
+                ? `<span style="color:#d97706;font-size:.75rem;">⏳ ${this.t('comp_status_pending')}</span>`
+                : `<span style="color:#059669;font-size:.75rem;">✅ ${this.t('comp_status_approved')}${c.approvedByType === 'admin' ? ' (' + this.t('comp_by_admin') + ')' : ''}</span>`;
+            return `<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid ${pending ? '#fde68a' : '#eee'};background:${pending ? '#fffbeb' : '#fff'};border-radius:8px;padding:.5rem .7rem;margin-bottom:.4rem;">
+                <span>${esc(c.firstName)} <small style="color:#888;">${esc(c.relation)} · ${esc(c.username)}</small> ${badge}</span>
+                <span style="display:flex;gap:.4rem;">
+                    ${(pending && isMain) ? `<button class="btn-secondary" style="font-size:.8rem;background:#059669;color:#fff;" onclick="dashboard.adminApproveCompanion('${candidateId}','${c.companionId}')">${this.t('comp_approve_admin')}</button>` : ''}
+                    <button class="btn-secondary" style="font-size:.8rem;background:#dc2626;color:#fff;" onclick="dashboard.removeCompanion('${candidateId}','${c.companionId}')">${this.t('comp_remove')}</button>
+                </span>
+            </div>`;
+        }).join('') : `<p style="color:#888;">${this.t('comp_none')}</p>`;
+        cc.innerHTML = `
+            <div class="card" style="max-width:640px;">
+                <h2>${this.t('comp_title')}</h2>
+                <p style="color:#555;">${this.t('comp_intro')}</p>
+                <div style="background:#f0f9ff;border:1px solid #bae6fd;padding:1rem;border-radius:8px;margin:1rem 0;">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;">
+                        <div class="form-group"><label>${this.t('comp_firstname')}</label><input id="compFirst"></div>
+                        <div class="form-group"><label>${this.t('comp_relation')}</label><input id="compRelation" placeholder="${this.t('comp_relation_ph')}"></div>
+                        <div class="form-group"><label>${this.t('comp_username')} (English)</label><input id="compUsername"></div>
+                        <div class="form-group"><label>${this.t('comp_idnumber')}</label><input id="compId"></div>
+                    </div>
+                    <button class="btn-primary" onclick="dashboard.addCompanion('${candidateId}')">${this.t('comp_add')}</button>
+                    <div id="compMsg" style="margin-top:.4rem;"></div>
+                </div>
+                <h3>${this.t('comp_existing')} (${comps.length})</h3>
+                ${rows}
+                <button class="btn-secondary" style="margin-top:1rem;" onclick="dashboard.showCandidateProfile('${candidateId}')">${this.t('btn_back')}</button>
+            </div>`;
+    }
+    async addCompanion(candidateId) {
+        const body = {
+            firstName: document.getElementById('compFirst')?.value.trim() || '',
+            relation: document.getElementById('compRelation')?.value.trim() || '',
+            username: document.getElementById('compUsername')?.value.trim() || '',
+            idNumber: document.getElementById('compId')?.value.trim() || '',
+        };
+        if (!body.username || !body.idNumber) { this.showMessage(this.t('comp_required'), 'error', 'compMsg'); return; }
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/companions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showMessage(d.message || this.t('comp_added'), 'success', 'compMsg');
+            setTimeout(() => this.showCompanionsManager(candidateId), 1300);
+        } catch (e) { this.showMessage(e.message, 'error', 'compMsg'); }
+    }
+    async removeCompanion(candidateId, companionId) {
+        if (!confirm(this.t('comp_remove_confirm'))) return;
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/companions/${companionId}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (!r.ok) throw new Error((await r.json()).error || this.t('err_generic'));
+            this.showCompanionsManager(candidateId);
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+    async adminApproveCompanion(candidateId, companionId) {
+        const reason = prompt(this.t('comp_admin_reason_prompt'));
+        if (reason === null || !reason.trim()) return;   // reason is mandatory for an admin override
+        try {
+            const r = await fetch(`/api/candidates/${candidateId}/companions/${companionId}/approve`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ reason: reason.trim() }) });
+            if (!r.ok) throw new Error((await r.json()).error || this.t('err_generic'));
+            this.showCompanionsManager(candidateId);
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    // ===== Candidate-side companion consent (from profile settings) =====
+    async myApproveCompanion(companionId) {
+        await this._myCompanionAction(`/api/candidates/${this._myCandidateId}/companions/${companionId}/approve`, 'POST', {});
+    }
+    async myRemoveCompanion(companionId) {
+        if (!confirm(this.t('comp_remove_confirm'))) return;
+        await this._myCompanionAction(`/api/candidates/${this._myCandidateId}/companions/${companionId}`, 'DELETE', null);
+    }
+    async myAddCompanion() {
+        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const body = { firstName: v('myCompFirst'), relation: v('myCompRelation'), username: v('myCompUsername'), idNumber: v('myCompId') };
+        if (!body.username || !body.idNumber) { this.showMessage(this.t('comp_required'), 'error', 'myCompMsg'); return; }
+        await this._myCompanionAction(`/api/candidates/${this._myCandidateId}/companions`, 'POST', body, 'myCompMsg');
+    }
+    async _myCompanionAction(url, method, body, msgEl) {
+        try {
+            const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: body ? JSON.stringify(body) : undefined });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showProfileSettings();
+        } catch (e) { if (msgEl) this.showMessage(e.message, 'error', msgEl); else alert('❌ ' + e.message); }
     }
 
     getUserTypeLabel(userType) {
@@ -4579,10 +5675,10 @@ class Dashboard {
         const T = (k) => this.t(k);
         const can = (p) => auth.hasPermission(p);
         const types = [
-            { type: 'individual', perm: 'request_private_match',  icon: '👤', label: 'בקשת התאמה יחידנית', desc: 'לפי מועמד בודד' },
-            { type: 'group',      perm: 'request_group_match',    icon: '👥', label: 'בקשת התאמה קבוצתית', desc: 'לפי שיוך (עיר/עיסוק…)' },
-            { type: 'community',  perm: 'request_community_match', icon: '🏘️', label: 'בקשת התאמה קהילתית', desc: 'לפי קהילה' },
-            { type: 'general',    perm: 'request_general_match',   icon: '🌍', label: 'בקשת התאמה כללית', desc: 'לכל המנויים' },
+            { type: 'individual', perm: 'request_private_match',  icon: '👤', label: T('mreq_individual'), desc: T('mreq_individual_desc') },
+            { type: 'group',      perm: 'request_group_match',    icon: '👥', label: T('mreq_group'), desc: T('mreq_group_desc') },
+            { type: 'community',  perm: 'request_community_match', icon: '🏘️', label: T('mreq_community'), desc: T('mreq_community_desc') },
+            { type: 'general',    perm: 'request_general_match',   icon: '🌍', label: T('mreq_general'), desc: T('mreq_general_desc') },
         ].filter(t => can(t.perm));
         const cc = document.getElementById('contentContainer');
         if (!types.length && !can('view_match_history')) { cc.innerHTML = `<p>${this.t('no_permission')}</p>`; return; }
@@ -4597,19 +5693,20 @@ class Dashboard {
         cc.innerHTML = `
             <div class="card">
                 <h2>${T('nav_matches')}</h2>
-                <p style="color:#666;">בחר סוג בקשת התאמה (כל סוג דורש הרשאה נפרדת):</p>
+                <p style="color:#666;">${T('match_pick_type')}</p>
                 <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:1rem;">${cards}</div>
-                ${can('view_match_history') ? `<button class="btn-secondary" style="margin-top:1rem;" onclick="dashboard.showMatchHistory()">📜 היסטוריית בקשות התאמה</button>` : ''}
+                ${can('view_match_history') ? `<button class="btn-secondary" style="margin-top:1rem;" onclick="dashboard.showMatchHistory()">${T('match_history_btn')}</button>` : ''}
                 <div id="matchReqArea" style="margin-top:1.5rem;"></div>
             </div>
         `;
     }
 
     async startMatchRequest(type) {
+        const T = (k) => this.t(k);
         const area = document.getElementById('matchReqArea');
         let form = '';
         if (type === 'individual') {
-            area.innerHTML = '<p>📋 טוען מועמדים…</p>';
+            area.innerHTML = `<p>${T('match_loading_cands')}</p>`;
             let opts = '';
             try {
                 const res = await fetch('/api/candidates', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
@@ -4621,27 +5718,27 @@ class Dashboard {
                     return `<option value="${c.candidateId}">${nm}</option>`;
                 }).join('');
             } catch {}
-            form = `<label>בחר מועמד</label><select id="mrCandidate" style="width:100%; max-width:320px; display:block; margin:.4rem 0;">${opts}</select>`;
+            form = `<label>${T('match_pick_candidate')}</label><select id="mrCandidate" style="width:100%; max-width:320px; display:block; margin:.4rem 0;">${opts}</select>`;
         } else if (type === 'group') {
             form = `<div style="display:flex; gap:.5rem; align-items:end; flex-wrap:wrap;">
-                    <div><label>שדה שיוך</label><select id="mrField"><option value="city">עיר</option><option value="occupation">עיסוק</option></select></div>
-                    <div><label>ערך</label><input id="mrValue" placeholder="לדוגמא: בית שמש"></div>
+                    <div><label>${T('match_group_field')}</label><select id="mrField"><option value="city">${T('match_field_city')}</option><option value="occupation">${T('match_field_occupation')}</option></select></div>
+                    <div><label>${T('match_value')}</label><input id="mrValue" placeholder="${T('match_value_ph')}"></div>
                 </div>`;
         } else if (type === 'community') {
             let comms = [];
             try { comms = (await (await fetch('/api/communities', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).communities || []; } catch {}
             form = comms.length
-                ? `<label>קהילה</label><select id="mrCommunityId" style="display:block; margin:.4rem 0;">${comms.map(c => `<option value="${c.id}">${this._esc(c.name)}</option>`).join('')}</select>`
-                : `<p style="color:#888;">אין קהילות מוגדרות. הקם קהילה במסך "קהילות" תחילה.</p>`;
+                ? `<label>${T('match_community_label')}</label><select id="mrCommunityId" style="display:block; margin:.4rem 0;">${comms.map(c => `<option value="${c.id}">${this._esc(c.name)}</option>`).join('')}</select>`
+                : `<p style="color:#888;">${T('match_no_communities')}</p>`;
         } else {
-            form = `<p>בקשת התאמה לכל המנויים שהשלימו שאלון.</p>`;
+            form = `<p>${T('match_general_note')}</p>`;
         }
-        const titles = { individual: 'יחידנית', group: 'קבוצתית', community: 'קהילתית', general: 'כללית' };
+        const titles = { individual: T('mtype_individual'), group: T('mtype_group'), community: T('mtype_community'), general: T('mtype_general') };
         area.innerHTML = `
             <div style="background:#f9fafb; border:1px solid #eee; border-radius:8px; padding:1rem;">
-                <h3 style="margin-top:0;">בקשת התאמה ${titles[type]}</h3>
+                <h3 style="margin-top:0;">${T('match_req_title_prefix')}${titles[type]}</h3>
                 ${form}
-                <button class="btn-primary" style="margin-top:.7rem;" onclick="dashboard.runMatchRequest('${type}')">🔎 הרץ התאמה</button>
+                <button class="btn-primary" style="margin-top:.7rem;" onclick="dashboard.runMatchRequest('${type}')">${T('match_run')}</button>
                 <div id="mrResults" style="margin-top:1rem;"></div>
             </div>
         `;
@@ -4654,38 +5751,52 @@ class Dashboard {
         else if (type === 'group') { params.field = g('mrField'); params.value = g('mrValue'); }
         else if (type === 'community') params.communityId = g('mrCommunityId');
         const out = document.getElementById('mrResults');
-        out.innerHTML = '<p>📋 מחשב התאמות…</p>';
+        out.innerHTML = `<p>${this.t('match_computing')}</p>`;
         try {
             const res = await fetch('/api/match-requests', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ type, params }) });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             out.innerHTML = this.renderMatchResults(data);
         } catch (e) { out.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
 
     renderMatchResults(data) {
+        const canOffer = auth.hasPermission('send_offers');
         const rows = (data.results || []).map(m => `
             <div style="display:flex; justify-content:space-between; align-items:center; padding:.5rem .7rem; border-bottom:1px solid #f0f0f0; ${m.forbiddenMarriage ? 'background:#fef2f2;' : ''}">
-                <span>${m.candidate1Name} ↔ ${m.candidate2Name} ${m.forbiddenMarriage ? '<span style="color:#dc2626;">⚠️ פסול חיתון</span>' : ''}</span>
-                <strong style="color:#764ba2;">${m.matchPercentage}%</strong>
+                <span>${m.candidate1Name} ↔ ${m.candidate2Name} ${m.communityPriority ? `<span style="color:#0369a1; background:#e0f2fe; border-radius:4px; padding:.05rem .35rem; font-size:.75rem;">${this.t('match_in_community')}</span>` : ''} ${m.forbiddenMarriage ? `<span style="color:#dc2626;">${this.t('match_forbidden_badge')}</span>` : ''}</span>
+                <span style="display:flex; gap:.6rem; align-items:center;">
+                    <strong style="color:#764ba2;">${m.matchPercentage}%</strong>
+                    ${(canOffer && !m.forbiddenMarriage && m.candidate1Id && m.candidate2Id) ? `<button class="btn-secondary" style="font-size:.75rem; padding:.25rem .55rem;" onclick="dashboard.sendMatchAsOffer('${m.candidate1Id}','${m.candidate2Id}', this)">${this.t('match_send_offer')}</button>` : ''}
+                </span>
             </div>`).join('');
-        return `<p style="color:#555;">נמצאו <strong>${data.resultCount}</strong> התאמות${data.blocked ? ` · ${data.blocked} פסולי-חיתון הוחרגו` : ''}${data.label ? ` (${data.label})` : ''}</p>${rows || '<p style="color:#888;">לא נמצאו התאמות.</p>'}`;
+        return `<p style="color:#555;">${this.t('match_found_pre')}<strong>${data.resultCount}</strong>${this.t('match_found_suffix')}${data.blocked ? ` · ${data.blocked}${this.t('match_blocked_suffix')}` : ''}${data.label ? ` (${data.label})` : ''}</p>${rows || `<p style="color:#888;">${this.t('match_none')}</p>`}`;
+    }
+
+    async sendMatchAsOffer(a, b, btn) {
+        try {
+            const r = await fetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ candidateAId: a, candidateBId: b }) });
+            const d = await r.json();
+            if (r.status === 409) { if (btn) { btn.textContent = '⚠️ ' + this.t('off_exists'); btn.disabled = true; } return; }
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            if (btn) { btn.textContent = this.t('off_sent'); btn.disabled = true; btn.style.background = '#059669'; btn.style.color = '#fff'; }
+        } catch (e) { alert('❌ ' + e.message); }
     }
 
     async showMatchHistory() {
         const area = document.getElementById('matchReqArea');
-        area.innerHTML = '<p>📋 טוען היסטוריה…</p>';
+        area.innerHTML = `<p>${this.t('match_loading_history')}</p>`;
         try {
             const res = await fetch('/api/match-requests', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
             const reqs = data.requests || [];
-            const typeLabel = { individual: 'יחידנית', group: 'קבוצתית', community: 'קהילתית', general: 'כללית' };
+            const typeLabel = { individual: this.t('mtype_individual'), group: this.t('mtype_group'), community: this.t('mtype_community'), general: this.t('mtype_general') };
             const rows = reqs.map(r => `
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; padding:.5rem .7rem; border-bottom:1px solid #f0f0f0;">
-                    <span>${typeLabel[r.type] || r.type} · ${r.label || ''} · <strong>${r.resultCount}</strong> תוצאות · <small style="color:#888;">${new Date(r.createdAt).toLocaleString('he-IL')}</small></span>
-                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.archiveMatchRequest('${r.requestId}')">🗄️ ארכב</button>
+                    <span>${typeLabel[r.type] || r.type} · ${r.label || ''} · <strong>${r.resultCount}</strong> ${this.t('match_results_word')} · <small style="color:#888;">${new Date(r.createdAt).toLocaleString(this._locale())}</small></span>
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.archiveMatchRequest('${r.requestId}')">${this.t('match_archive_btn')}</button>
                 </div>`).join('');
-            area.innerHTML = `<div style="background:#f9fafb; border:1px solid #eee; border-radius:8px; padding:1rem;"><h3 style="margin-top:0;">📜 היסטוריית בקשות התאמה</h3>${rows || '<p style="color:#888;">אין בקשות.</p>'}</div>`;
+            area.innerHTML = `<div style="background:#f9fafb; border:1px solid #eee; border-radius:8px; padding:1rem;"><h3 style="margin-top:0;">${this.t('match_history_btn')}</h3>${rows || `<p style="color:#888;">${this.t('match_no_requests')}</p>`}</div>`;
         } catch (e) { area.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
     }
 
@@ -4693,14 +5804,14 @@ class Dashboard {
         try {
             const res = await fetch(`/api/match-requests/${id}/archive`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'שגיאה');
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showMatchHistory();
         } catch (e) { alert('❌ ' + e.message); }
     }
 
     async showBestMatches() {
         const container = document.getElementById('matchesContainer');
-        container.innerHTML = '<p>📋 טוען התאמות...</p>';
+        container.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch('/api/matches/find-best', {
@@ -4793,7 +5904,7 @@ class Dashboard {
         }
 
         const resultsContainer = document.getElementById('privateMatchResults');
-        resultsContainer.innerHTML = '<p>📋 טוען התאמות...</p>';
+        resultsContainer.innerHTML = `<p>${this.t('loading_short')}</p>`;
 
         try {
             const response = await fetch(`/api/matches/find-for-candidate/${candidateId}`, {

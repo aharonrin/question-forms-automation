@@ -293,7 +293,7 @@
 <body>
     <header class="navbar">
         <div class="navbar-left">
-            <h1>💍 שאלון - מערכת שידוכים</h1>
+            <h1 id="qhTitle">💍 שאלון - מערכת שידוכים</h1>
         </div>
         <div class="navbar-right">
             <button id="logoutBtn" class="btn-logout">התנתקות</button>
@@ -302,7 +302,7 @@
 
     <div class="questionnaire-container">
         <div id="loadingScreen" style="text-align: center; padding: 2rem;">
-            <p>⏳ טוען שאלות...</p>
+            <p id="qhLoading">⏳ טוען שאלות...</p>
         </div>
 
         <div id="questionnaireScreen" style="display: none;">
@@ -325,15 +325,14 @@
                 <div id="answerArea"></div>
 
                 <!-- Skip Question -->
-                <div class="skip-question" id="skipQuestion" style="display: none;">
-                    דלג על שאלה זו
-                </div>
+                <div class="skip-question" id="skipQuestion" style="display: none;"></div>
             </div>
 
             <!-- Navigation Buttons -->
             <div class="button-group">
                 <button class="btn-prev" id="btnPrev" disabled>← הקודמת</button>
                 <button class="btn-next" id="btnNext">הבאה →</button>
+                <!-- labels set by Questionnaire.applyStaticLabels() -->
             </div>
         </div>
 
@@ -341,10 +340,10 @@
         <div id="completionScreen" style="display: none;">
             <div class="completion-screen">
                 <div class="completion-icon">✅</div>
-                <div class="completion-message">כל הכבוד!</div>
+                <div class="completion-message" id="qhDoneTitle">כל הכבוד!</div>
                 <div class="completion-text">
-                    <p>סיימת את השאלון בהצלחה!</p>
-                    <p>התשובות שלך נשמרו ואנו נשתמש בהן כדי למצוא לך את ההתאמה הטובה ביותר.</p>
+                    <p id="qhDone1">סיימת את השאלון בהצלחה!</p>
+                    <p id="qhDone2">התשובות שלך נשמרו ואנו נשתמש בהן כדי למצוא לך את ההתאמה הטובה ביותר.</p>
                 </div>
                 <div id="completionButtons">
                     <button class="btn-primary" id="btnExportPdf" style="background:#764ba2; margin-left:0.5rem;">📄 קבל PDF / הדפסה</button>

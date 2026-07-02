@@ -14,6 +14,9 @@ class Questionnaire {
         this.init();
     }
 
+    t(key) { return (typeof i18n !== 'undefined') ? i18n.t(key) : key; }
+    _locale() { const l = (typeof i18n !== 'undefined') ? i18n.lang : 'he'; return l === 'he' ? 'he-IL' : l === 'yi' ? 'yi' : 'en-US'; }
+
     currentQuestion() { return this.currentId ? this.questionMap[this.currentId] : null; }
 
     async loadFlow() {
@@ -64,6 +67,22 @@ class Questionnaire {
         } catch (e) { /* offline -> localStorage still holds it */ }
     }
 
+    applyStaticLabels() {
+        const set = (id, key) => { const el = document.getElementById(id); if (el) el.textContent = this.t(key); };
+        document.title = this.t('qh_page_title');
+        set('qhTitle', 'qh_title');
+        set('logoutBtn', 'logout');
+        set('qhLoading', 'qh_loading');
+        set('skipQuestion', 'qh_skip');
+        set('btnPrev', 'qh_prev');
+        set('btnNext', 'qh_next');
+        set('qhDoneTitle', 'qh_done_title');
+        set('qhDone1', 'qh_done_1');
+        set('qhDone2', 'qh_done_2');
+        set('btnExportPdf', 'qh_export_pdf');
+        set('btnViewDashboard', 'qh_back_dashboard');
+    }
+
     async init() {
         // Verify user is logged in
         if (!auth.isLoggedIn()) {
@@ -71,9 +90,13 @@ class Questionnaire {
             return;
         }
 
+        // Load admin wording overrides, then localize the static page chrome
+        if (typeof i18n !== 'undefined' && i18n.loadOverrides) await i18n.loadOverrides();
+        this.applyStaticLabels();
+
         // Setup logout button
         document.getElementById('logoutBtn').addEventListener('click', () => {
-            if (confirm('האם אתה בטוח שברצונך להתנתק?')) {
+            if (confirm(this.t('logout_confirm'))) {
                 auth.logout();
             }
         });
@@ -87,7 +110,7 @@ class Questionnaire {
         await this.loadQuestions();
 
         if (this.questions.length === 0) {
-            this.showError('לא נמצאו שאלות בשפה שנבחרה. בדוק שהשאלות נוצרו בדשבורד עבור שפה זו.');
+            this.showError(this.t('qn_no_questions_lang'));
             return;
         }
 
@@ -125,7 +148,7 @@ class Questionnaire {
             });
 
             if (!response.ok) {
-                throw new Error('שגיאה בטעינת השאלות מ-API');
+                throw new Error(this.t('err_load'));
             }
 
             const apiQuestions = await response.json();
@@ -153,7 +176,7 @@ class Questionnaire {
                 return {
                     id: q.questionId,
                     questionText: q.text,
-                    category: categoryMap[q.categoryId] || 'ללא קטגוריה',
+                    category: categoryMap[q.categoryId] || this.t('qn_no_category'),
                     categoryId: q.categoryId,
                     answerType: this.mapQuestionType(q.type),
                     type: q.type,
@@ -171,7 +194,7 @@ class Questionnaire {
             console.log(`✅ Loaded ${this.questions.length} questions from API`);
         } catch (error) {
             console.error('Error loading questions:', error);
-            this.showError(`שגיאה בטעינת השאלות: ${error.message}`);
+            this.showError(`${this.t('err_load')}: ${error.message}`);
         }
     }
 
@@ -242,15 +265,15 @@ class Questionnaire {
 
         // Update progress
         document.getElementById('progressText').textContent =
-            this.flowActive ? `שאלה ${questionIndex}` : `שאלה ${questionIndex} מתוך ${total}`;
+            this.flowActive ? `${this.t('qn_question_pre')}${questionIndex}` : `${this.t('qn_question_pre')}${questionIndex}${this.t('qn_of')}${total}`;
         document.getElementById('progressFill').style.width =
             `${Math.min(100, (questionIndex / total) * 100)}%`;
 
         // Update question info
         document.getElementById('questionNumber').textContent =
-            `שאלה #${questionIndex}`;
+            `${this.t('qn_question_pre')}#${questionIndex}`;
         document.getElementById('questionCategory').textContent =
-            question.category || 'קטגוריה כללית';
+            question.category || this.t('qn_general_category');
         document.getElementById('questionText').textContent = question.questionText;
 
         // Show explanation / purpose / attachment if the question has them
@@ -258,9 +281,9 @@ class Questionnaire {
         document.getElementById('questionInfo')?.remove();
         let info = '';
         if (question.explanation) info += `<div style="color:#555; margin:.4rem 0;">ℹ️ ${esc(question.explanation)}</div>`;
-        if (question.purpose) info += `<div style="color:#888; font-size:.85rem; margin:.4rem 0;">🎯 מטרת השאלה: ${esc(question.purpose)}</div>`;
+        if (question.purpose) info += `<div style="color:#888; font-size:.85rem; margin:.4rem 0;">🎯 ${this.t('qn_purpose_label')}: ${esc(question.purpose)}</div>`;
         if (question.attachmentText) info += `<div style="background:#f0f4ff; padding:.6rem; border-radius:6px; margin:.4rem 0;">📄 ${esc(question.attachmentText)}</div>`;
-        if (question.attachmentUrl) info += `<div style="margin:.4rem 0;"><a href="${esc(question.attachmentUrl)}" target="_blank" rel="noopener" style="color:#764ba2; font-weight:600;">📎 צפייה בקובץ המצורף</a></div>`;
+        if (question.attachmentUrl) info += `<div style="margin:.4rem 0;"><a href="${esc(question.attachmentUrl)}" target="_blank" rel="noopener" style="color:#764ba2; font-weight:600;">${this.t('qn_view_attachment')}</a></div>`;
         if (info) document.getElementById('questionText').insertAdjacentHTML('afterend', `<div id="questionInfo">${info}</div>`);
 
         // Clear answer area
@@ -325,7 +348,7 @@ class Questionnaire {
         const saved = this.mirrorAnswers[question.id] || [];
         const options = [...(question.options || []), 'לא משנה לי'];
         let html = '<div style="margin-top:1.5rem; padding:1rem; background:#f0f4ff; border-radius:8px;">';
-        html += '<label style="display:block; margin-bottom:0.5rem; font-weight:bold;">🔁 איך היית רוצה שהמין השני יענה? <span style="font-weight:normal; color:#888;">(אפשר לבחור כמה תשובות)</span></label>';
+        html += `<label style="display:block; margin-bottom:0.5rem; font-weight:bold;">${this.t('qn_mirror_q')}</label>`;
         html += '<div class="answer-group">';
         options.forEach(opt => {
             const isSel = saved.includes(opt);
@@ -348,40 +371,41 @@ class Questionnaire {
         const fullName = [p.titleBefore, p.firstName, p.lastName, p.titleAfter].filter(Boolean).join(' ') || user.username;
         const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
         const detailRows = [
-            ['שם מלא', fullName], ['שם משתמש', user.username], ['שם האב', p.fatherName], ['שם האם', p.motherName],
-            ['מצב אישי', p.maritalStatus], ['עיר', p.city], ['פלאפון', p.cellPhone], ['עיסוק', p.occupation]
+            [this.t('qn_full_name'), fullName], [this.t('username'), user.username], [this.t('pf_fatherName'), p.fatherName], [this.t('pf_motherName'), p.motherName],
+            [this.t('pf_maritalStatus'), p.maritalStatus], [this.t('pf_city'), p.city], [this.t('pf_cellPhone'), p.cellPhone], [this.t('pf_occupation'), p.occupation]
         ].filter(([, v]) => v).map(([k, v]) => `<tr><td class="k">${k}</td><td>${esc(v)}</td></tr>`).join('');
 
         const dd = this.dateDetails || {};
         const answerText = (q) => {
             const a = this.answers[q.id];
-            if (a === 'SKIPPED') return '(דולג)';
-            if (dd[q.id] && dd[q.id].display) return `${dd[q.id].display.g} (עברי: ${dd[q.id].display.h})`;
+            if (a === 'SKIPPED') return this.t('qn_skipped');
+            if (dd[q.id] && dd[q.id].display) return `${dd[q.id].display.g} (${this.t('conv_hebrew')}: ${dd[q.id].display.h})`;
             return (a != null && a !== '') ? esc(a) : '—';
         };
         const qBlocks = this.questions.map((q, i) => {
             const imp = this.importance[q.id];
             const node = (this.flow.nodes || {})[q.id] || {};
             const mirror = this.mirrorAnswers[q.id];
-            const allOpts = (showAll && (q.options || []).length) ? `<div class="opts">אפשרויות: ${q.options.map(esc).join(' · ')}</div>` : '';
-            const mirrorBlock = (node.mirror && mirror && mirror.length) ? `<div class="mirror">🔁 מקובל מהמין השני: ${mirror.map(esc).join(' · ')}</div>` : '';
+            const allOpts = (showAll && (q.options || []).length) ? `<div class="opts">${this.t('qn_options_label')}: ${q.options.map(esc).join(' · ')}</div>` : '';
+            const mirrorBlock = (node.mirror && mirror && mirror.length) ? `<div class="mirror">${this.t('qn_mirror_accepted')}: ${mirror.map(esc).join(' · ')}</div>` : '';
             return `<div class="q"><div class="qt">${i + 1}. ${esc(q.questionText)}</div>
-                <div class="ans">תשובה: <strong>${answerText(q)}</strong></div>
-                ${(imp != null && imp !== '') ? `<div class="imp">חשיבות: ${esc(imp)}/10</div>` : ''}${allOpts}${mirrorBlock}</div>`;
+                <div class="ans">${this.t('qn_answer_label')}: <strong>${answerText(q)}</strong></div>
+                ${(imp != null && imp !== '') ? `<div class="imp">${this.t('qn_importance_label')}: ${esc(imp)}/10</div>` : ''}${allOpts}${mirrorBlock}</div>`;
         }).join('');
 
-        const html = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><title>שאלון — ${esc(fullName)}</title>
-            <style>body{font-family:Arial,'Segoe UI',sans-serif;direction:rtl;color:#222;padding:24px;max-width:760px;margin:0 auto;}
+        const dir = this._locale() === 'en-US' ? 'ltr' : 'rtl';
+        const html = `<!DOCTYPE html><html lang="${(typeof i18n !== 'undefined' ? i18n.lang : 'he')}" dir="${dir}"><head><meta charset="UTF-8"><title>${this.t('qn_pdf_title_pre')}${esc(fullName)}</title>
+            <style>body{font-family:Arial,'Segoe UI',sans-serif;direction:${dir};color:#222;padding:24px;max-width:760px;margin:0 auto;}
             h1{color:#764ba2;}h2{color:#667eea;border-bottom:1px solid #ddd;padding-bottom:4px;margin-top:24px;}
             table{border-collapse:collapse;width:100%;margin-bottom:12px;}td{padding:5px 8px;border-bottom:1px solid #eee;}td.k{font-weight:bold;width:160px;color:#555;}
             .q{padding:10px 0;border-bottom:1px solid #eee;}.qt{font-weight:bold;margin-bottom:3px;}.ans{margin:2px 0;}.imp,.opts{color:#777;font-size:.9em;}.mirror{color:#764ba2;font-size:.9em;margin-top:2px;}
             @media print{.noprint{display:none;}}</style></head><body>
-            <h1>💍 שאלון — ${esc(fullName)}</h1><p style="color:#888;">הופק בתאריך ${new Date().toLocaleString('he-IL')}</p>
-            <h2>פרטי המשתמש</h2><table>${detailRows}</table><h2>תשובות</h2>${qBlocks}
-            <div class="noprint" style="margin-top:20px;text-align:center;"><button onclick="window.print()" style="padding:10px 20px;font-size:1rem;background:#764ba2;color:#fff;border:none;border-radius:6px;cursor:pointer;">🖨️ הדפס / שמור כ-PDF</button></div>
+            <h1>💍 ${this.t('qn_pdf_title_pre')}${esc(fullName)}</h1><p style="color:#888;">${this.t('qn_pdf_generated')}${new Date().toLocaleString(this._locale())}</p>
+            <h2>${this.t('qn_pdf_user_details')}</h2><table>${detailRows}</table><h2>${this.t('qn_pdf_answers')}</h2>${qBlocks}
+            <div class="noprint" style="margin-top:20px;text-align:center;"><button onclick="window.print()" style="padding:10px 20px;font-size:1rem;background:#764ba2;color:#fff;border:none;border-radius:6px;cursor:pointer;">${this.t('qn_pdf_print')}</button></div>
             <script>window.onload=function(){setTimeout(function(){window.print();},400);};<\/script></body></html>`;
         const w = window.open('', '_blank');
-        if (!w) { alert('חלון ההדפסה נחסם — אפשר חלונות קופצים ונסה שוב.'); return; }
+        if (!w) { alert(this.t('qn_print_blocked')); return; }
         w.document.write(html); w.document.close();
     }
 
@@ -393,9 +417,9 @@ class Questionnaire {
 
         let html = '';
         if (isLong) {
-            html = `<textarea class="${inputClass}" id="answer_${question.id}" placeholder="הקלד את תשובתך...">${savedAnswer}</textarea>`;
+            html = `<textarea class="${inputClass}" id="answer_${question.id}" placeholder="${this.t('qn_type_answer')}">${savedAnswer}</textarea>`;
         } else {
-            html = `<input type="text" class="${inputClass}" id="answer_${question.id}" placeholder="הקלד את תשובתך..." value="${savedAnswer}">`;
+            html = `<input type="text" class="${inputClass}" id="answer_${question.id}" placeholder="${this.t('qn_type_answer')}" value="${savedAnswer}">`;
         }
 
         container.innerHTML = html;
@@ -459,7 +483,7 @@ class Questionnaire {
         const self = this;
         const saved = this.answers[question.id] || '';
         const opts = question.options || [];
-        container.innerHTML = `<select class="text-input" id="answer_${question.id}"><option value="">— בחר מהרשימה —</option>${opts.map(o => `<option value="${o}" ${saved === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+        container.innerHTML = `<select class="text-input" id="answer_${question.id}"><option value="">${this.t('qn_pick_from_list')}</option>${opts.map(o => `<option value="${o}" ${saved === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
         const sel = container.querySelector(`#answer_${question.id}`);
         sel.addEventListener('change', function (e) {
             self.saveAnswer(question.id, e.target.value);
@@ -478,10 +502,10 @@ class Questionnaire {
                 inputmode="numeric"
                 class="number-input"
                 id="answer_${question.id}"
-                placeholder="הקלד מספר"
+                placeholder="${this.t('qn_type_number')}"
                 value="${savedAnswer}"
             >
-            <small style="color:#888; display:block; margin-top:0.3rem;">המספר יישמר בדיוק כפי שהוקלד (כולל אפסים בהתחלה).</small>
+            <small style="color:#888; display:block; margin-top:0.3rem;">${this.t('qn_number_note')}</small>
         `;
 
         container.innerHTML = html;
@@ -503,12 +527,12 @@ class Questionnaire {
         if (cal === 'both') {
             calSelector = `
                 <div style="margin-bottom:0.75rem;">
-                    <strong style="display:block; margin-bottom:0.4rem;">בחר לוח שנה:</strong>
+                    <strong style="display:block; margin-bottom:0.4rem;">${this.t('qn_pick_calendar')}</strong>
                     <label style="margin-left:1.5rem; cursor:pointer;">
-                        <input type="radio" name="cal_${question.id}" value="gregorian" checked> לועזי
+                        <input type="radio" name="cal_${question.id}" value="gregorian" checked> ${this.t('conv_greg')}
                     </label>
                     <label style="cursor:pointer;">
-                        <input type="radio" name="cal_${question.id}" value="hebrew"> עברי
+                        <input type="radio" name="cal_${question.id}" value="hebrew"> ${this.t('conv_hebrew')}
                     </label>
                 </div>`;
         }
@@ -544,13 +568,13 @@ class Questionnaire {
         } else {
             const months = { 1:'ניסן',2:'אייר',3:'סיוון',4:'תמוז',5:'אב',6:'אלול',7:'תשרי',8:'חשוון',9:'כסלו',10:'טבת',11:'שבט',12:'אדר',13:'אדר ב׳' };
             const monthOpts = Object.entries(months).map(([n, nm]) => `<option value="${n}">${nm}</option>`).join('');
-            let dayOpts = '<option value="">יום</option>';
+            let dayOpts = `<option value="">${this.t('qn_day')}</option>`;
             for (let d = 1; d <= 30; d++) dayOpts += `<option value="${d}">${d}</option>`;
             entry.innerHTML = `
                 <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
                     <select id="hDay_${question.id}" style="padding:0.5rem;">${dayOpts}</select>
-                    <select id="hMonth_${question.id}" style="padding:0.5rem;"><option value="">חודש</option>${monthOpts}</select>
-                    <input type="number" id="hYear_${question.id}" placeholder="שנה עברית (5760)" style="padding:0.5rem; width:150px;">
+                    <select id="hMonth_${question.id}" style="padding:0.5rem;"><option value="">${this.t('qn_month')}</option>${monthOpts}</select>
+                    <input type="number" id="hYear_${question.id}" placeholder="${this.t('qn_hebrew_year_ph')}" style="padding:0.5rem; width:150px;">
                 </div>`;
             const trigger = () => {
                 const d = document.getElementById(`hDay_${question.id}`).value;
@@ -573,13 +597,13 @@ class Questionnaire {
                 body: JSON.stringify({ date: dateStr, from: fromCal })
             });
             const d = await r.json();
-            if (!r.ok) throw new Error(d.error || 'תאריך לא תקין');
+            if (!r.ok) throw new Error(d.error || this.t('qn_invalid_date'));
             // Store the Gregorian ISO as the canonical answer (consistent for matching).
             this.saveAnswer(question.id, d.gregorian.iso);
             // Keep both calendars for display/profile.
             this.dateDetails = this.dateDetails || {};
             this.dateDetails[question.id] = { gregorian: d.gregorian.iso, hebrew: d.hebrew.iso, display: { g: d.gregorian.display, h: d.hebrew.display } };
-            result.innerHTML = `🗓️ לועזי: <strong>${d.gregorian.display}</strong> &nbsp;|&nbsp; עברי: <strong>${d.hebrew.display}</strong>`;
+            result.innerHTML = `🗓️ ${this.t('conv_greg')}: <strong>${d.gregorian.display}</strong> &nbsp;|&nbsp; ${this.t('conv_hebrew')}: <strong>${d.hebrew.display}</strong>`;
             document.getElementById('btnNext').disabled = !this.isCurrentQuestionAnswered();
         } catch (e) {
             result.innerHTML = `<span style="color:#ef4444;">❌ ${e.message}</span>`;
@@ -602,10 +626,10 @@ class Questionnaire {
                 type="tel"
                 class="phone-input"
                 id="answer_${question.id}"
-                placeholder="05XXXXXXXX או ‎+972XXXXXXXXX"
+                placeholder="${this.t('qn_phone_ph')}"
                 value="${savedAnswer}"
             >
-            <small id="phoneHint_${question.id}" style="display:block; margin-top:0.3rem; color:#888;">המספר חייב להתחיל ב-0 או ב-‎+‎ (בינלאומי).</small>
+            <small id="phoneHint_${question.id}" style="display:block; margin-top:0.3rem; color:#888;">${this.t('qn_phone_hint')}</small>
         `;
 
         container.innerHTML = html;
@@ -619,13 +643,13 @@ class Questionnaire {
             if (v !== input.value) input.value = v;
             const valid = this.isValidPhone(v);
             if (!v) {
-                hint.textContent = 'המספר חייב להתחיל ב-0 או ב-+ (בינלאומי).';
+                hint.textContent = this.t('qn_phone_hint');
                 hint.style.color = '#888';
             } else if (valid) {
-                hint.textContent = '✅ מספר טלפון תקין';
+                hint.textContent = this.t('qn_phone_valid');
                 hint.style.color = '#10b981';
             } else {
-                hint.textContent = '❌ מספר לא תקין — חייב להתחיל ב-0 או +';
+                hint.textContent = this.t('qn_phone_invalid');
                 hint.style.color = '#ef4444';
             }
             // only save a valid number as the answer
@@ -641,7 +665,7 @@ class Questionnaire {
         const savedImportance = this.importance[question.id] || '';
 
         let html = '<div style="margin-top: 1.5rem;">';
-        html += '<label style="display: block; margin-bottom: 0.5rem; font-weight: bold;">דרגת חשיבות: <span style="font-weight:normal; color:#888;">(0 = ללא חשיבות, 10 = חשוב מאוד)</span></label>';
+        html += `<label style="display: block; margin-bottom: 0.5rem; font-weight: bold;">${this.t('qn_importance_q')}</label>`;
         html += '<div class="importance-group" style="flex-wrap: wrap;">';
 
         for (let i = 0; i <= 10; i++) {
@@ -660,7 +684,7 @@ class Questionnaire {
         }
 
         html += '</div>';
-        html += `<div class="importance-validation" data-qid="${question.id}" style="color: #ef4444; font-size: 0.85rem; margin-top: 0.3rem; display: none;">⚠️ חובה לבחור דרגת חשיבות</div>`;
+        html += `<div class="importance-validation" data-qid="${question.id}" style="color: #ef4444; font-size: 0.85rem; margin-top: 0.3rem; display: none;">${this.t('qn_importance_required')}</div>`;
         html += '</div>';
         // Use insertAdjacentHTML (not innerHTML +=) so existing inputs keep their event listeners
         container.insertAdjacentHTML('beforeend', html);
@@ -722,7 +746,7 @@ class Questionnaire {
         const answer = this.answers[question.id];
 
         if (question.required && !this.isCurrentQuestionAnswered()) {
-            this.showError('בבקשה מלא את השאלה לפני המעבר לשאלה הבאה');
+            this.showError(this.t('qn_fill_before_next'));
             return;
         }
 
@@ -732,7 +756,7 @@ class Questionnaire {
         if (importanceRequired && (this.importance[question.id] === undefined || this.importance[question.id] === '')) {
             const valDiv = document.querySelector(`.importance-validation[data-qid="${question.id}"]`);
             if (valDiv) valDiv.style.display = 'block';
-            this.showError('בבקשה בחר דרגת חשיבות לשאלה זו');
+            this.showError(this.t('qn_pick_importance'));
             return;
         }
 
