@@ -286,15 +286,28 @@
             errorMessage.classList.add('show');
         }
 
-        // Check if already logged in
+        // Check if already logged in — with a token that is still VALID.
+        // Forwarding on mere token presence while the dashboard checks expiry
+        // caused an endless login<->dashboard bounce once the 24h token expired;
+        // an expired token is cleared here and the user simply logs in again.
         window.addEventListener('load', () => {
             const token = localStorage.getItem('token');
-            if (token) {
-                const base = window.location.protocol === 'http:' || window.location.protocol === 'https:'
-                    ? ''
-                    : 'http://localhost:5000';
-                window.location.href = `${base}/dashboard.html`;
+            if (!token) return;
+            let expired = false;
+            try {
+                const seg = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+                const payload = JSON.parse(atob(seg + '='.repeat((4 - seg.length % 4) % 4)));
+                expired = !!payload.exp && payload.exp * 1000 < Date.now();
+            } catch { expired = false; }
+            if (expired) {
+                localStorage.removeItem('token');
+                localStorage.removeItem('user');
+                return;                       // stay on the login form
             }
+            const base = window.location.protocol === 'http:' || window.location.protocol === 'https:'
+                ? ''
+                : 'http://localhost:5000';
+            window.location.href = `${base}/dashboard.html`;
         });
     </script>
 </body>

@@ -12,7 +12,11 @@ import json
 import os
 import threading
 
-DATA_DIR = os.environ.get('DATA_DIR', 'data')
+# Default to an absolute path next to this file, NOT the process CWD —
+# starting the server from a different directory must never silently
+# switch to a different (empty) database. Railway overrides with DATA_DIR=/data.
+_BASE = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.environ.get('DATA_DIR') or os.path.join(_BASE, 'data')
 DB_FILE  = os.path.join(DATA_DIR, 'shiduchim.db')
 
 _local = threading.local()   # one connection per thread (Flask dev server is multi-threaded)
@@ -151,8 +155,21 @@ def save_security_settings(v):          _save('security_settings', v)
 
 # Communities (+ rabbinical). Each: {id, name, description, kind(community|rabbinical),
 # settings:{enabledParts[], matchingRule(community_first|community_only|global)}, createdBy, createdAt}
+# A community may also carry a top-level 'questionnaire' config (kept OUTSIDE 'settings',
+# which the general community PUT rebuilds): {mode(standard|custom), questionIds[],
+# forbiddenQuestions[], flow:{startQuestionId, nodes}} — see server.py community-questionnaire section.
 def load_communities():                 return _load('communities', [])
 def save_communities(v):                _save('communities', v)
+
+# Forbidden-question alerts: created server-side when a community candidate's answer
+# would — in the standard questionnaire flow — have led to a question the community
+# forbids. The admin reviews these to decide whether the candidate belongs in a
+# different (regular) track. Each: {alertId, candidateId, userId, userName,
+# communityId, communityName, triggerQuestionId, triggerQuestionText, triggerAnswer,
+# forbiddenQuestionId, forbiddenQuestionText, status(open|handled), createdAt,
+# handledBy, handledByName, handledAt}
+def load_questionnaire_alerts():        return _load('questionnaire_alerts', [])
+def save_questionnaire_alerts(v):       _save('questionnaire_alerts', v)
 
 # UI text overrides (admin "wording edit mode"). Per-language map that the
 # frontend i18n layer consults before its built-in dictionary, so the main
@@ -349,6 +366,7 @@ DEFAULT_PERMISSIONS = [
     _perm('create_community',             'הקמת קהילה',                  'community'),
     _perm('manage_community',             'ניהול קהילה והרשאות',          'community'),
     _perm('manage_community_changes',     'ניהול שינויי קהילה',           'community'),
+    _perm('view_questionnaire_alerts',    'צפייה בהתראות שאלון קהילה',    'community'),
     # ---- part 8 settings / part 9 security ----
     _perm('access_settings',              'גישה להגדרות',                'general'),
     _perm('view_audit_log',               'צפייה בלוג גישות ופעולות',     'security'),

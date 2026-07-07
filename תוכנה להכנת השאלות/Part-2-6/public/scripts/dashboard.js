@@ -593,12 +593,14 @@ class Dashboard {
             { id: 'questionnaire-flow', icon: '🔀', label: T('nav_questionnaire_flow'), perms: ['edit_questionnaire_flow'] },
             { id: 'candidates',      icon: '👫', label: T('nav_candidates'),      perms: ['add_candidate', 'view_public_profile', 'view_private_profile'] },
             { id: 'matches',         icon: '💑', label: T('nav_matches'),         perms: ['request_group_match', 'request_private_match', 'send_offers'] },
-            { id: 'offers-mgr',      icon: '💌', label: T('off_mgr_title'),       perms: ['send_offers'] },
             { id: 'recommendations', icon: '💬', label: T('nav_recommendations'), perms: ['add_recommendation', 'search_recommendations', 'approve_recommendation'] },
             { id: 'matchmaker-desk', icon: '🧑‍💼', label: T('nav_matchmaker_desk'), perms: ['access_matchmaker_desk'] },
             { id: 'candidate-desk',  icon: '🪑', label: T('nav_candidate_desk'),  userTypes: ['candidate', 'recommender', 'parent'] },
-            { id: 'admin-messages',  icon: '📨', label: T('nav_admin_messages'),  userTypes: ['admin'] },
+            // threaded contact/correspondence — open to every ALL-menu user (the
+            // send form and the staff "awaiting response" tab gate themselves inside)
+            { id: 'admin-messages',  icon: '📨', label: T('nav_admin_messages'),  always: true },
             { id: 'communities',     icon: '🏘️', label: T('nav_communities'),     perms: ['create_community', 'manage_community'] },
+            { id: 'questionnaire-alerts', icon: '🔔', label: T('nav_questionnaire_alerts'), perms: ['view_questionnaire_alerts'] },
             { id: 'archive',         icon: '🏛️', label: T('nav_archive'),         perms: ['change_candidate_status', 'approve_candidate_status'] },
             { id: 'visibility-groups', icon: '👁️', label: T('nav_visibility_groups'), perms: ['manage_visibility_groups'] },
             { id: 'permissions',     icon: '🔑', label: T('nav_permissions'),     perms: ['add_permission_types'] },
@@ -609,7 +611,9 @@ class Dashboard {
             { id: 'settings',        icon: '⚙️', label: T('nav_settings'),        mainAdminOnly: true },
             // candidate self-service
             { id: 'questionnaire',   icon: '📝', label: T('nav_questionnaire'),   userTypes: ['candidate'] },
-            { id: 'offers',          icon: '💌', label: T('nav_offers'),          userTypes: ['candidate'] },
+            // the offers hub: "my offers" tab for everyone it concerns + a
+            // "manage offers" tab for send_offers holders (offers-mgr was merged in)
+            { id: 'offers',          icon: '💌', label: T('nav_offers'),          perms: ['send_offers'] },
         ];
 
         return ALL.filter(item => {
@@ -622,26 +626,82 @@ class Dashboard {
         });
     }
 
+    // Two-level menu: topics ("tabs") containing the permitted items. Drives both the
+    // home tiles (topic tile -> its items) and the sidebar. Only items the user may
+    // see (per getMenuItems) appear, and an empty topic disappears entirely.
+    // Candidates/companions keep their dedicated flat menus (designed separately).
+    getMenuGroups() {
+        const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
+        const user = auth.getUser();
+        const items = this.getMenuItems();
+        if (user.userType === 'candidate' || user.userType === 'companion') {
+            return [{ id: 'flat', icon: '', label: null, items }];
+        }
+        const GROUPS = [
+            { id: 'desk',     icon: '🖥️', label: T('grp_desk'),
+              ids: ['profile', 'recommendations', 'questionnaire', 'offers', 'matches', 'admin-messages', 'matchmaker-desk', 'candidate-desk'],
+              sections: [
+                  { label: T('grp_desk_info'),    ids: ['profile', 'recommendations', 'questionnaire'] },
+                  { label: T('grp_desk_actions'), ids: ['offers', 'matches', 'admin-messages', 'matchmaker-desk', 'candidate-desk'] },
+              ] },
+            { id: 'settings', icon: '⚙️', label: T('grp_settings'),      ids: ['settings'] },
+            { id: 'quest',    icon: '📝', label: T('grp_questionnaire'), ids: ['categories', 'questionnaire-flow', 'questions', 'questionnaire-alerts'] },
+            { id: 'manage',   icon: '🛠️', label: T('grp_manage'),        ids: ['users', 'candidates', 'communities', 'field-manager', 'ui-text', 'visibility-groups'] },
+            { id: 'info',     icon: '📊', label: T('grp_info'),          ids: ['archive', 'statistics'] },
+            { id: 'security', icon: '🛡️', label: T('grp_security'),      ids: ['change-password', 'permissions', 'audit-log'] },
+        ];
+        const byId = {};
+        items.forEach(i => { byId[i.id] = i; });
+        const grouped = new Set();
+        GROUPS.forEach(g => g.ids.forEach(id => grouped.add(id)));
+        const out = [];
+        // home (and any future item not mapped to a topic) stays a top-level tile
+        const loose = items.filter(i => !grouped.has(i.id));
+        if (loose.length) out.push({ id: 'top', icon: '', label: null, items: loose });
+        GROUPS.forEach(g => {
+            const gi = g.ids.map(id => byId[id]).filter(Boolean);
+            if (!gi.length) return;
+            const sections = g.sections
+                ? g.sections.map(s => ({ label: s.label, items: s.ids.map(id => byId[id]).filter(Boolean) })).filter(s => s.items.length)
+                : null;
+            out.push({ id: g.id, icon: g.icon, label: g.label, items: gi, sections });
+        });
+        return out;
+    }
+
     buildNavigation() {
         const navMenu = document.getElementById('navMenu');
         if (!navMenu) return;
         const T = (k) => (typeof i18n !== 'undefined' ? i18n.t(k) : k);
 
         navMenu.innerHTML = `<h3>${T('menu')}</h3>`;
-        const nav = document.createElement('ul');
-        this.getMenuItems().forEach(item => {
-            const li = document.createElement('li');
-            const a = document.createElement('a');
-            a.href = '#';
-            a.textContent = item.label;
-            a.onclick = (e) => {
-                e.preventDefault();
-                this.switchView(item.id);
-            };
-            li.appendChild(a);
-            nav.appendChild(li);
+        const addItems = (parent, items) => {
+            const ul = document.createElement('ul');
+            items.forEach(item => {
+                const li = document.createElement('li');
+                const a = document.createElement('a');
+                a.href = '#';
+                a.textContent = item.label;
+                a.onclick = (e) => {
+                    e.preventDefault();
+                    this.switchView(item.id);
+                };
+                li.appendChild(a);
+                ul.appendChild(li);
+            });
+            parent.appendChild(ul);
+        };
+        this.getMenuGroups().forEach(g => {
+            if (!g.label) { addItems(navMenu, g.items); return; }
+            const det = document.createElement('details');
+            det.open = true;
+            const sum = document.createElement('summary');
+            sum.textContent = `${g.icon} ${g.label}`;
+            sum.style.cssText = 'cursor:pointer; font-weight:700; padding:.3rem 0; user-select:none;';
+            det.appendChild(sum);
+            addItems(det, g.items);
+            navMenu.appendChild(det);
         });
-        navMenu.appendChild(nav);
     }
 
     switchView(viewId) {
@@ -723,6 +783,9 @@ class Dashboard {
             case 'communities':
                 this.showCommunitiesView();
                 break;
+            case 'questionnaire-alerts':
+                this.showQuestionnaireAlertsView();
+                break;
             case 'questionnaire':
                 this.showQuestionnaireLink();
                 break;
@@ -739,7 +802,8 @@ class Dashboard {
                 this.showProfileSettings();
                 break;
             case 'contact':
-                this.showContactView();
+                // the candidate's "contact" item opens the threaded messages screen
+                this.showAdminMessagesView();
                 break;
             case 'relatives':
                 this.showMyRelatives();
@@ -753,25 +817,35 @@ class Dashboard {
         return (typeof i18n !== 'undefined') ? i18n.t(key) : key;
     }
 
+    _homeTileHtml(domId, icon, title, onclickJs, caption) {
+        return `
+            <div id="${domId}" onclick="${onclickJs}" tabindex="0"
+                 onkeydown="if(event.key==='Enter')${onclickJs}"
+                 style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.8rem 1.2rem; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.06); transition:.15s;"
+                 onmouseover="this.style.boxShadow='0 8px 22px rgba(118,75,162,.2)'; this.style.transform='translateY(-3px)'; this.style.borderColor='#764ba2';"
+                 onmouseout="this.style.boxShadow='0 1px 3px rgba(0,0,0,.06)'; this.style.transform='none'; this.style.borderColor='#e5e7eb';">
+                <div style="font-size:2.9rem; line-height:1;">${icon || '▫️'}</div>
+                <div style="font-weight:700; font-size:1.05rem; margin-top:.6rem; color:#333;">${title}</div>
+                ${caption ? `<div style="font-size:.78rem; color:#999; margin-top:.45rem; line-height:1.5;">${caption}</div>` : ''}
+            </div>`;
+    }
+
     showHomeView() {
         const contentContainer = document.getElementById('contentContainer');
         const user = auth.getUser();
+        const clean = (s) => ((s || '').replace(/^[^\p{L}]+/u, '').trim() || s);
 
-        // Personalised landing: cards only for the sections this user can reach.
-        const cards = this.getMenuItems()
-            .filter(i => i.id !== 'home')
-            .map(i => {
-                const title = (i.label || '').replace(/^[^\p{L}]+/u, '').trim() || i.label;
-                return `
-                    <div onclick="dashboard.switchView('${i.id}')" tabindex="0"
-                         onkeydown="if(event.key==='Enter')dashboard.switchView('${i.id}')"
-                         style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.8rem 1.2rem; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.06); transition:.15s;"
-                         onmouseover="this.style.boxShadow='0 8px 22px rgba(118,75,162,.2)'; this.style.transform='translateY(-3px)'; this.style.borderColor='#764ba2';"
-                         onmouseout="this.style.boxShadow='0 1px 3px rgba(0,0,0,.06)'; this.style.transform='none'; this.style.borderColor='#e5e7eb';">
-                        <div style="font-size:2.9rem; line-height:1;">${i.icon || '▫️'}</div>
-                        <div style="font-weight:700; font-size:1.05rem; margin-top:.6rem; color:#333;">${title}</div>
-                    </div>`;
-            }).join('');
+        // Personalised landing: topic tiles ("tabs"); clicking one opens its items.
+        // Candidates/companions get their flat menus rendered as item tiles directly.
+        const tiles = this.getMenuGroups().map(g => {
+            if (!g.label) {
+                return g.items.filter(i => i.id !== 'home')
+                    .map(i => this._homeTileHtml(`homeCard_${i.id}`, i.icon, clean(i.label), `dashboard.switchView('${i.id}')`, ''))
+                    .join('');
+            }
+            const caption = g.items.map(i => clean(i.label)).join(' · ');
+            return this._homeTileHtml(`homeCard_group_${g.id}`, g.icon, g.label, `dashboard.showMenuGroup('${g.id}')`, caption);
+        }).join('');
 
         contentContainer.innerHTML = `
             <div class="card">
@@ -779,9 +853,70 @@ class Dashboard {
                 <p style="color:#666; margin:0;"><strong>${this.t('role')}:</strong> ${this.getUserTypeLabel(user.userType)}</p>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:1.2rem; margin-top:1rem;">
-                ${cards}
+                ${tiles}
             </div>
         `;
+        this._decorateHomeBadges();   // fire-and-forget: alert + pending-message counters
+    }
+
+    showMenuGroup(gid) {
+        const g = this.getMenuGroups().find(x => x.id === gid);
+        if (!g || !g.label) { this.switchView('home'); return; }
+        const contentContainer = document.getElementById('contentContainer');
+        const clean = (s) => ((s || '').replace(/^[^\p{L}]+/u, '').trim() || s);
+        const grid = (items) => `
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:1.2rem; margin-top:1rem;">
+                ${items.map(i => this._homeTileHtml(`homeCard_${i.id}`, i.icon, clean(i.label), `dashboard.switchView('${i.id}')`, '')).join('')}
+            </div>`;
+        // sub-sections (e.g. My Desk: info / actions) or a single flat grid
+        const body = g.sections
+            ? g.sections.map(s => `<h3 style="margin:1.4rem 0 0; color:#555; border-bottom:1px solid #e5e7eb; padding-bottom:.3rem;">${s.label}</h3>${grid(s.items)}`).join('')
+            : grid(g.items);
+        contentContainer.innerHTML = `
+            <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap;">
+                <h2 style="margin:0;">${g.icon} ${g.label}</h2>
+                <button class="btn-secondary" onclick="dashboard.switchView('home')">${this.t('grp_back_to_menu')}</button>
+            </div>
+            ${body}
+        `;
+        this._decorateHomeBadges();
+    }
+
+    // Attach a red counter to the first existing card of cardIds (an item card on a
+    // topic screen, or the containing topic tile on the home screen).
+    _attachBadge(cardIds, count) {
+        if (!count) return;
+        const card = cardIds.map(id => document.getElementById(id)).find(Boolean);
+        if (!card || !card.isConnected || card.querySelector('.home-badge')) return;
+        const b = document.createElement('div');
+        b.className = 'home-badge';
+        b.textContent = count;
+        b.style.cssText = 'position:absolute; top:8px; inset-inline-end:8px; background:#dc2626; color:#fff; border-radius:999px; min-width:22px; height:22px; display:flex; align-items:center; justify-content:center; font-size:.8rem; font-weight:700; padding:0 6px;';
+        card.style.position = 'relative';
+        card.appendChild(b);
+    }
+
+    // Fire-and-forget counters on the menu tiles: open questionnaire alerts (🔔)
+    // and message threads awaiting my response (📨).
+    _decorateHomeBadges() {
+        const u = auth.getUser();
+        const H = { 'Authorization': `Bearer ${auth.getToken()}` };
+        if (u.userType === 'main_admin' || auth.hasPermission('view_questionnaire_alerts')) {
+            (async () => {
+                try {
+                    const d = await (await fetch('/api/questionnaire-alerts', { headers: H })).json();
+                    this._attachBadge(['homeCard_questionnaire-alerts', 'homeCard_group_quest'], d.openCount || 0);
+                } catch {}
+            })();
+        }
+        if (!['candidate', 'recommender', 'parent', 'companion'].includes(u.userType)) {
+            (async () => {
+                try {
+                    const d = await (await fetch('/api/admin-messages', { headers: H })).json();
+                    this._attachBadge(['homeCard_admin-messages', 'homeCard_group_desk'], d.attentionCount || 0);
+                } catch {}
+            })();
+        }
     }
 
     _pfDisplayValue(f, value) {
@@ -1086,6 +1221,34 @@ class Dashboard {
 
             const user = await response.json();
 
+            // Community assignment (visible to whoever may manage communities)
+            const canComm = auth.getUser().userType === 'main_admin' || auth.hasPermission('manage_community');
+            let commSection = '';
+            if (canComm) {
+                let comms = [], commsOk = true;
+                try {
+                    const r = await fetch('/api/communities', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+                    if (!r.ok) throw new Error();
+                    comms = (await r.json()).communities || [];
+                } catch { commsOk = false; }
+                if (!commsOk) {
+                    // don't render an actionable select over unknown state — a save here
+                    // would silently detach the user from their community
+                    commSection = `
+                        <div style="background:#fef2f2; border:1px solid #fecaca; padding:.8rem; border-radius:8px; margin-bottom:1.5rem;">
+                            <strong>🏘️ ${this.t('ud_community')}:</strong> <span style="color:#b91c1c;">${this.t('err_load')}</span>
+                        </div>`;
+                } else {
+                    const opts = comms.map(c => `<option value="${c.id}" ${user.communityId === c.id ? 'selected' : ''}>${this._esc(c.name)}</option>`).join('');
+                    commSection = `
+                        <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:.8rem; border-radius:8px; margin-bottom:1.5rem; display:flex; align-items:center; gap:.6rem; flex-wrap:wrap;">
+                            <strong>🏘️ ${this.t('ud_community')}:</strong>
+                            <select id="udCommunity" style="min-width:180px;"><option value="">${this.t('ud_community_none')}</option>${opts}</select>
+                            <button class="btn-secondary" style="font-size:.85rem;" onclick="dashboard.assignUserCommunity('${userId}')">💾 ${this.t('ud_community_save')}</button>
+                        </div>`;
+                }
+            }
+
             contentContainer.innerHTML = `
                 <div class="card">
                     <h2>${this.t('ud_title')}</h2>
@@ -1098,6 +1261,7 @@ class Dashboard {
                         <p><strong>${this.t('pf_lastName')}:</strong> ${user.profile?.lastName || '-'}</p>
                         <p><strong>${this.t('phone')}:</strong> ${user.profile?.phone || '-'}</p>
                     </div>
+                    ${commSection}
                     <button class="btn-primary" onclick="dashboard.showEditUserForm('${userId}')" style="margin-left: 0.5rem;">${this.t('ud_edit_details')}</button>
                     ${auth.hasPermission('edit_user_info') ? `<button class="btn-primary" onclick="dashboard.showPermissionsForm('${userId}')" style="margin-left: 0.5rem; background: #764ba2;">${this.t('nav_permissions')}</button>` : ''}
                     ${(auth.hasPermission('create_user') && user.userId !== auth.getUser().userId) ? `
@@ -1110,6 +1274,16 @@ class Dashboard {
         } catch (error) {
             contentContainer.innerHTML = `<p style="color: red;">❌ ${error.message}</p>`;
         }
+    }
+
+    async assignUserCommunity(userId) {
+        const cid = document.getElementById('udCommunity')?.value || null;
+        try {
+            const r = await fetch(`/api/users/${userId}/community`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ communityId: cid }) });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || this.t('err_generic'));
+            this.showUserDetails(userId);
+        } catch (e) { alert('❌ ' + e.message); }
     }
 
     async toggleUserStatus(userId, currentStatus) {
@@ -1842,41 +2016,221 @@ class Dashboard {
         } catch (e) { this.showMessage(e.message, 'error', 'flowMsg'); }
     }
 
-    showMatchmakerDeskView() {
-        const can = (p) => auth.hasPermission(p);
-        const canManage = can('approve_candidate_assignment') || can('approve_unassign_candidate') || can('manage_assigned_candidates');
+    // ===== Matchmaker desk: three sections — candidates / offers / matches.
+    // (the old contact form moved to the central "messages to management" screen) =====
+    showMatchmakerDeskView(tab) { this._mdPaint(tab || 'cands'); }
+
+    _mdPaint(tab) {
+        const T = (k) => this.t(k);
+        const tabBtn = (id, label) => `<button onclick="dashboard._mdPaint('${id}')" style="padding:.5rem 1.1rem; border:none; border-bottom:3px solid ${tab === id ? '#764ba2' : 'transparent'}; background:none; cursor:pointer; font-weight:${tab === id ? '700' : '400'}; font-size:.95rem;">${label}</button>`;
         document.getElementById('contentContainer').innerHTML = `
             <div class="card">
-                <h2>${this.t('nav_matchmaker_desk')}</h2>
-                <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem;">
-                    ${(can('add_recommendation') || can('search_recommendations')) ? `<button class="btn-secondary" onclick="dashboard.switchView('recommendations')">${this.t('nav_recommendations')}</button>` : ''}
-                    <button class="btn-secondary" onclick="dashboard.switchView('matches')">${this.t('nav_matches')}</button>
+                <h2>${T('nav_matchmaker_desk')}</h2>
+                <div style="display:flex; gap:.3rem; border-bottom:1px solid #e5e7eb; margin-bottom:1rem; flex-wrap:wrap;">
+                    ${tabBtn('cands', '👫 ' + T('md_tab_cands'))}${tabBtn('offers', '💌 ' + T('md_tab_offers'))}${tabBtn('matches', '💑 ' + T('md_tab_matches'))}
                 </div>
-                ${can('request_candidate_assignment') ? `
-                <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin-bottom:1rem;">
-                    <h3 style="margin-top:0;">${this.t('asg_request_title')}</h3>
-                    <div style="display:flex; gap:.5rem; align-items:end;">
-                        <div style="flex:1;"><label>${this.t('candidate_word')}</label><select id="asgCandidate" style="width:100%;"></select></div>
-                        <button class="btn-primary" onclick="dashboard.requestAssignment()">${this.t('asg_send_request')}</button>
-                    </div>
-                    <div id="asgReqMsg" style="margin-top:.4rem;"></div>
-                </div>` : ''}
-                <h3>${this.t('asg_my_candidates')}</h3>
-                <div id="myAssignments"><p>${this.t('loading_short')}</p></div>
-                ${canManage ? `<h3 style="margin-top:1.5rem;">${this.t('asg_pending_title')}</h3><div id="pendingAssignments"><p>${this.t('loading_short')}</p></div>` : ''}
-                <h3 style="margin-top:1.5rem;">${this.t('msg_contact_title')}</h3>
-                ${(can('suggest_to_admin') || can('contact_management')) ? `
-                <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px;">
-                    <select id="msgKind" style="margin-bottom:.4rem;"><option value="suggestion">${this.t('msg_kind_suggestion')}</option><option value="contact">${this.t('msg_kind_contact')}</option></select>
-                    <input id="msgSubject" placeholder="${this.t('msg_subject')}" style="width:100%; margin-bottom:.4rem;">
-                    <textarea id="msgBody" rows="3" placeholder="${this.t('msg_body_ph')}" style="width:100%;"></textarea>
-                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${this.t('msg_send')}</button>
-                    <div id="msgSendMsg" style="margin-top:.4rem;"></div>
-                </div>` : `<p style="color:#888;">${this.t('msg_no_perm')}</p>`}
+                <div id="mdBody"><p>${T('loading_short')}</p></div>
             </div>`;
+        if (tab === 'offers') this._mdRenderOffers();
+        else if (tab === 'matches') this._mdRenderMatches();
+        else this._mdRenderCands();
+    }
+
+    _mdRenderCands() {
+        const el = document.getElementById('mdBody');
+        if (!el) return;
+        const T = (k) => this.t(k);
+        const can = (p) => auth.hasPermission(p);
+        const isMain = auth.getUser().userType === 'main_admin';
+        const canManage = can('approve_candidate_assignment') || can('approve_unassign_candidate') || can('manage_assigned_candidates');
+        const canFullMgr = isMain || can('add_candidate') || can('view_public_profile') || can('view_private_profile');
+        el.innerHTML = `
+            ${canFullMgr ? `
+            <div style="background:#f5f3ff; border:1px solid #ddd6fe; padding:.8rem; border-radius:8px; margin-bottom:1rem; display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap;">
+                <div><strong>🗂️ ${T('md_manage_cands')}</strong> <small style="color:#777;">— ${T('md_manage_cands_desc')}</small></div>
+                <button class="btn-secondary" onclick="dashboard.switchView('candidates')">${T('md_manage_cands')}</button>
+            </div>` : ''}
+            ${can('request_candidate_assignment') ? `
+            <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin-bottom:1rem;">
+                <h3 style="margin-top:0;">${T('asg_request_title')}</h3>
+                <div style="display:flex; gap:.5rem; align-items:end;">
+                    <div style="flex:1;"><label>${T('candidate_word')}</label><select id="asgCandidate" style="width:100%;"></select></div>
+                    <button class="btn-primary" onclick="dashboard.requestAssignment()">${T('asg_send_request')}</button>
+                </div>
+                <div id="asgReqMsg" style="margin-top:.4rem;"></div>
+            </div>` : ''}
+            <h3>${T('md_cands_list')}</h3>
+            <div id="myAssignments"><p>${T('loading_short')}</p></div>
+            ${canManage ? `<h3 style="margin-top:1.5rem;">${T('asg_pending_title')}</h3><div id="pendingAssignments"><p>${T('loading_short')}</p></div>` : ''}`;
         this.loadMyAssignments();
         if (canManage) this.loadPendingAssignments();
         if (can('request_candidate_assignment')) this.loadAssignableCandidates();
+    }
+
+    async _mdRenderOffers(sub) {
+        const el = document.getElementById('mdBody');
+        if (!el) return;
+        this._mdOffSub = sub || this._mdOffSub || 'open';
+        sub = this._mdOffSub;
+        const T = (k) => this.t(k);
+        const esc = (s) => this._esc(s);
+        el.innerHTML = `<p>${T('loading_short')}</p>`;
+        const H = { 'Authorization': `Bearer ${auth.getToken()}` };
+        let offers = [], pending = [];
+        try {
+            [offers, pending] = await Promise.all([
+                fetch('/api/offers', { headers: H }).then(r => r.ok ? r.json() : { offers: [] }).then(d => d.offers || []),
+                fetch('/api/offers/pending-approval', { headers: H }).then(r => r.ok ? r.json() : { offers: [] }).then(d => d.offers || []),
+            ]);
+        } catch {}
+        const buckets = {
+            open: offers.filter(o => ['active', 'in_process', 'interested_check'].includes(o.status)),
+            pending,
+            cancelled: offers.filter(o => ['rejected', 'not_suitable'].includes(o.status)),
+            archived: offers.filter(o => o.status === 'archived'),
+        };
+        const subBtn = (id, label, n) => `<button onclick="dashboard._mdRenderOffers('${id}')" style="padding:.35rem .8rem; border:1px solid ${sub === id ? '#764ba2' : '#e5e7eb'}; border-radius:20px; background:${sub === id ? '#f5f3ff' : '#fff'}; cursor:pointer; font-weight:${sub === id ? '700' : '400'}; font-size:.85rem;">${label}${n ? ` (${n})` : ''}</button>`;
+        const bar = `<div style="display:flex; gap:.4rem; flex-wrap:wrap; margin-bottom:1rem;">
+            ${subBtn('open', T('md_off_open'), buckets.open.length)}
+            ${subBtn('pending', '⏳ ' + T('md_off_pending'), buckets.pending.length)}
+            ${subBtn('cancelled', T('md_off_cancelled'), buckets.cancelled.length)}
+            ${subBtn('archived', T('md_off_archived'), buckets.archived.length)}
+        </div>`;
+        let rows;
+        if (sub === 'pending') {
+            rows = buckets.pending.map(o => this._offerApprovalCardHtml(o, 'md')).join('');
+        } else {
+            rows = buckets[sub].map(o => `
+                <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.7rem; margin-bottom:.5rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;">
+                    <strong>${esc(o.candidateAName)} ↔ ${esc(o.candidateBName)}</strong>
+                    <span style="display:flex; align-items:center; gap:.6rem;">
+                        <small style="color:#888;">${new Date(o.updatedAt || o.createdAt).toLocaleDateString(this._locale())}</small>
+                        ${this._offerStatusBadge(o.status)}
+                    </span>
+                </div>`).join('');
+        }
+        el.innerHTML = `${bar}${rows || `<p style="color:#888;">${T('md_off_none')}</p>`}
+            <div style="margin-top:1rem;"><button class="btn-secondary" onclick="dashboard.showOfferManager()">${T('md_off_full_mgr')}</button></div>`;
+    }
+
+    async _mdRenderMatches(sub) {
+        const el = document.getElementById('mdBody');
+        if (!el) return;
+        this._mdMrSub = sub || this._mdMrSub || 'todo';
+        sub = this._mdMrSub;
+        const T = (k) => this.t(k);
+        const esc = (s) => this._esc(s);
+        const subBtn = (id, label) => `<button onclick="dashboard._mdRenderMatches('${id}')" style="padding:.35rem .8rem; border:1px solid ${sub === id ? '#764ba2' : '#e5e7eb'}; border-radius:20px; background:${sub === id ? '#f5f3ff' : '#fff'}; cursor:pointer; font-weight:${sub === id ? '700' : '400'}; font-size:.85rem;">${label}</button>`;
+        const bar = `<div style="display:flex; gap:.4rem; flex-wrap:wrap; margin-bottom:1rem;">
+            ${subBtn('new', '➕ ' + T('md_mr_new'))}${subBtn('todo', '🛠️ ' + T('md_mr_todo'))}${subBtn('archive', '🗄️ ' + T('md_mr_archive'))}${subBtn('cancelled', T('md_mr_cancelled'))}
+        </div>`;
+        if (sub === 'new') {
+            const can = (p) => auth.hasPermission(p);
+            const types = [
+                { type: 'individual', perm: 'request_private_match',   icon: '👤', label: T('mreq_individual') },
+                { type: 'group',      perm: 'request_group_match',     icon: '👥', label: T('mreq_group') },
+                { type: 'community',  perm: 'request_community_match', icon: '🏘️', label: T('mreq_community') },
+                { type: 'general',    perm: 'request_general_match',   icon: '🌍', label: T('mreq_general') },
+            ].filter(t => can(t.perm));
+            el.innerHTML = `${bar}
+                <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:1rem;">
+                    ${types.map(t => `<div onclick="dashboard.startMatchRequest('${t.type}')" style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.1rem; text-align:center;"><div style="font-size:2rem;">${t.icon}</div><div style="font-weight:700; margin-top:.3rem;">${t.label}</div></div>`).join('') || `<p style="color:#888;">${this.t('no_permission')}</p>`}
+                </div>`;
+            return;
+        }
+        el.innerHTML = `<p>${T('loading_short')}</p>`;
+        const status = sub === 'todo' ? 'active' : (sub === 'archive' ? 'archived' : 'cancelled');
+        let reqs = [];
+        try {
+            const r = await fetch(`/api/match-requests?status=${status}`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            if (r.ok) reqs = (await r.json()).requests || [];
+        } catch {}
+        this._mdMrCache = reqs;
+        const typeL = { individual: T('mreq_individual'), group: T('mreq_group'), community: T('mreq_community'), general: T('mreq_general') };
+        const rows = reqs.map(r => {
+            const id = r.requestId;
+            const actions = sub === 'todo' ? `
+                <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard._mdMatchRerun('${id}')">📊 ${T('md_mr_rerun')}</button>
+                <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard._mdMatchAssignToggle('${id}')">↪️ ${T('md_mr_assign')}</button>
+                <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard._mdMatchStatus('${id}','archived')">🗄️ ${T('md_mr_archive')}</button>
+                <button class="btn-secondary" style="font-size:.8rem; color:#b91c1c;" onclick="dashboard._mdMatchStatus('${id}','cancelled','md_mr_cancel_confirm')">❌ ${T('md_mr_cancel')}</button>` : `
+                <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard._mdMatchStatus('${id}','active')">↩️ ${T('md_mr_restore')}</button>`;
+            return `
+            <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.7rem; margin-bottom:.5rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;">
+                    <strong>${typeL[r.type] || esc(r.type)}${r.label ? ` — ${esc(r.label)}` : ''}</strong>
+                    <small style="color:#888;">${T('md_mr_by')} ${esc(r.requestedByName || '')} · ${r.resultCount ?? 0} · ${new Date(r.updatedAt || r.createdAt).toLocaleDateString(this._locale())}</small>
+                </div>
+                ${r.assignedToName ? `<div style="color:#92400e; font-size:.82rem; margin-top:.2rem;">↪️ ${T('md_mr_assigned_to')} ${esc(r.assignedToName)}</div>` : ''}
+                <div style="display:flex; gap:.4rem; flex-wrap:wrap; margin-top:.5rem;">${actions}</div>
+                <div id="mdMrAsgBox_${id}" style="display:none; background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:.6rem; margin-top:.5rem;">
+                    <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
+                        <input id="mdMrAsgQ_${id}" placeholder="${T('am_fwd_search_ph')}" style="flex:1; min-width:140px;">
+                        <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard._mdMatchAssignSearch('${id}')">🔍 ${T('am_search')}</button>
+                    </div>
+                    <select id="mdMrAsgSel_${id}" style="width:100%; margin-top:.3rem; display:none;"></select>
+                    <button class="btn-secondary" style="font-size:.8rem; margin-top:.3rem;" onclick="dashboard._mdMatchAssign('${id}')">↪️ ${T('md_mr_assign')}</button>
+                </div>
+                <div id="mdMrRes_${id}" style="margin-top:.4rem;"></div>
+                <div id="mdMrMsg_${id}"></div>
+            </div>`;
+        }).join('');
+        el.innerHTML = `${bar}${rows || `<p style="color:#888;">${T('md_mr_none')}</p>`}`;
+    }
+
+    async _mdMatchRerun(id) {
+        const r = (this._mdMrCache || []).find(x => x.requestId === id);
+        const box = document.getElementById(`mdMrRes_${id}`);
+        if (!r || !box) return;
+        box.innerHTML = `<p>${this.t('loading_short')}</p>`;
+        try {
+            const res = await fetch('/api/match-requests', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ type: r.type, params: r.params || {}, rerunOf: id }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            box.innerHTML = this.renderMatchResults(data);
+        } catch (e) { box.innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+    }
+
+    _mdMatchAssignToggle(id) {
+        const b = document.getElementById(`mdMrAsgBox_${id}`);
+        if (b) b.style.display = b.style.display === 'none' ? '' : 'none';
+    }
+
+    async _mdMatchAssignSearch(id) {
+        const q = document.getElementById(`mdMrAsgQ_${id}`)?.value.trim() || '';
+        const sel = document.getElementById(`mdMrAsgSel_${id}`);
+        if (!sel) return;
+        if (q.length < 2) { this.showMessage(this.t('am_fwd_min_chars'), 'error', `mdMrMsg_${id}`); return; }
+        try {
+            const res = await fetch(`/api/users/lookup?q=${encodeURIComponent(q)}`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const d = await res.json();
+            const results = d.results || [];
+            sel.innerHTML = results.length
+                ? results.map(u => `<option value="${u.userId}">${this._esc(u.name || u.username)} (${this.getUserTypeLabel(u.userType)})</option>`).join('')
+                : `<option value="">${this.t('am_no_results')}</option>`;
+            sel.style.display = '';
+        } catch {}
+    }
+
+    async _mdMatchAssign(id) {
+        const toUserId = document.getElementById(`mdMrAsgSel_${id}`)?.value;
+        if (!toUserId) { this.showMessage(this.t('am_pick_user'), 'error', `mdMrMsg_${id}`); return; }
+        try {
+            const res = await fetch(`/api/match-requests/${id}/assign`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ toUserId }) });
+            const d = await res.json();
+            if (!res.ok) throw new Error(d.error || this.t('err_generic'));
+            this._mdRenderMatches();
+        } catch (e) { this.showMessage(e.message, 'error', `mdMrMsg_${id}`); }
+    }
+
+    async _mdMatchStatus(id, status, confirmKey) {
+        if (confirmKey && !confirm(this.t(confirmKey))) return;
+        try {
+            const res = await fetch(`/api/match-requests/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ status }) });
+            const d = await res.json();
+            if (!res.ok) throw new Error(d.error || this.t('err_generic'));
+            this._mdRenderMatches();
+        } catch (e) { alert('❌ ' + e.message); }
     }
 
     async loadAssignableCandidates() {
@@ -2002,6 +2356,9 @@ class Dashboard {
         try {
             const res = await fetch('/api/admin-messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ kind, subject, body }) });
             const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            // sent from the tabbed messages screen -> jump to "my messages" so the
+            // new thread is immediately visible; elsewhere (matchmaker desk) stay put
+            if (document.getElementById('amTabs')) { this._amRefresh('mine'); return; }
             this.showMessage('✅ ' + this.t('msg_sent'), 'success', 'msgSendMsg');
             if (document.getElementById('msgSubject')) document.getElementById('msgSubject').value = '';
             document.getElementById('msgBody').value = '';
@@ -2018,31 +2375,6 @@ class Dashboard {
                 <h2>${this.t('nav_candidate_desk')}</h2>
                 <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:1rem; margin:1rem 0;">
                     ${tiles.map(t => `<div onclick="dashboard.switchView('${t.v}')" style="cursor:pointer; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1.2rem; text-align:center;"><div style="font-size:2rem;">${t.i}</div><div style="font-weight:700; margin-top:.4rem;">${t.l}</div></div>`).join('')}
-                </div>
-                ${(can('suggest_to_admin') || can('contact_management')) ? `
-                <h3>${this.t('msg_contact_title2')}</h3>
-                <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px;">
-                    <input type="hidden" id="msgKind" value="contact">
-                    <input id="msgSubject" placeholder="${this.t('msg_subject')}" style="width:100%; margin-bottom:.4rem;">
-                    <textarea id="msgBody" rows="3" placeholder="${this.t('content_word')}" style="width:100%;"></textarea>
-                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${this.t('msg_send')}</button>
-                    <div id="msgSendMsg"></div>
-                </div>` : ''}
-            </div>`;
-    }
-
-    // ===== #7 Contact us (candidate self-service) =====
-    showContactView() {
-        document.getElementById('contentContainer').innerHTML = `
-            <div class="card">
-                <h2>${this.t('nav_contact')}</h2>
-                <p style="color:#555;">${this.t('msg_contact_title2')}</p>
-                <div style="background:#f9fafb;border:1px solid #eee;padding:1rem;border-radius:8px;max-width:640px;">
-                    <input type="hidden" id="msgKind" value="contact">
-                    <input id="msgSubject" placeholder="${this.t('msg_subject')}" style="width:100%;margin-bottom:.4rem;">
-                    <textarea id="msgBody" rows="4" placeholder="${this.t('content_word')}" style="width:100%;"></textarea>
-                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${this.t('msg_send')}</button>
-                    <div id="msgSendMsg"></div>
                 </div>
             </div>`;
     }
@@ -2357,28 +2689,188 @@ class Dashboard {
         } catch (e) { this.showMessage(e.message, 'error', 'paMsg'); }
     }
 
-    async showAdminMessagesView() {
-        document.getElementById('contentContainer').innerHTML = `<div class="card"><h2>${this.t('nav_admin_messages')}</h2><div id="msgList"><p>${this.t('loading_short')}</p></div></div>`;
+    // ===== Messages to management: 3 tabs (contact / my threads / awaiting me) =====
+    async showAdminMessagesView(tab) {
+        document.getElementById('contentContainer').innerHTML = `<p>${this.t('loading_short')}</p>`;
+        await this._amRefresh(tab);
+    }
+
+    async _amRefresh(tab) {
         try {
             const res = await fetch('/api/admin-messages', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json();
-            const kindL = { suggestion: this.t('msg_kind_suggestion_badge'), contact: this.t('msg_kind_contact_badge'), question_suggestion: this.t('msg_kind_question_badge') };
-            document.getElementById('msgList').innerHTML = (data.messages || []).map(m => `
-                <div style="border:1px solid #e5e7eb; border-radius:8px; padding:.8rem; margin-bottom:.5rem; ${m.status === 'handled' ? 'opacity:.6;' : ''}">
-                    <div style="display:flex; justify-content:space-between; gap:.5rem;">
-                        <strong>${kindL[m.kind] || m.kind} · ${this._esc(m.subject) || this.t('rec_no_topic')}</strong>
-                        <small style="color:#888;">${this._esc(m.fromName)} · ${new Date(m.createdAt).toLocaleString(this._locale())}</small>
-                    </div>
-                    <div style="margin:.3rem 0; white-space:pre-wrap;">${this._esc(m.body)}</div>
-                    ${data.isAdmin ? `<button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.toggleMessageHandled('${m.messageId}')">${m.status === 'handled' ? this.t('msg_reopen') : this.t('msg_mark_handled')}</button>` : ''}
-                </div>`).join('') || `<p style="color:#888;">${this.t('msg_none')}</p>`;
-        } catch (e) { document.getElementById('msgList').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`; }
+            if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this._amData = data;
+        } catch (e) {
+            document.getElementById('contentContainer').innerHTML = `<p style="color:red;">❌ ${e.message}</p>`;
+            return;
+        }
+        this._amRender(tab);
     }
-    async toggleMessageHandled(id) {
+
+    _amBuckets() {
+        const data = this._amData || { messages: [], isAdmin: false, isStaff: false };
+        const me = auth.getUser().userId;
+        const msgs = data.messages || [];
+        return {
+            data, me,
+            mine: msgs.filter(m => m.fromUserId === me || (m.participants || []).includes(me)),
+            // awaiting me: assigned to me, or (for admins) the unassigned pool
+            attention: data.isStaff ? msgs.filter(m => m.status === 'open' && (m.assignedTo === me || (data.isAdmin && !m.assignedTo))) : [],
+            byOthers: data.isAdmin ? msgs.filter(m => m.status === 'open' && m.assignedTo && m.assignedTo !== me) : [],
+        };
+    }
+
+    _amRender(tab) {
+        const T = (k) => this.t(k);
+        const { data, mine, attention, byOthers } = this._amBuckets();
+        const cur = tab || (data.isStaff && attention.length ? 'attention' : 'contact');
+        const isMain = auth.getUser().userType === 'main_admin';
+        const canSend = isMain || auth.hasPermission('suggest_to_admin') || auth.hasPermission('contact_management');
+
+        const tabBtn = (id, label) => `<button onclick="dashboard._amRender('${id}')" style="padding:.5rem 1.1rem; border:none; border-bottom:3px solid ${cur === id ? '#764ba2' : 'transparent'}; background:none; cursor:pointer; font-weight:${cur === id ? '700' : '400'}; font-size:.95rem;">${label}</button>`;
+        let tabs = tabBtn('contact', `✉️ ${T('am_tab_contact')}`) + tabBtn('mine', `🗂️ ${T('am_tab_mine')} (${mine.length})`);
+        if (data.isStaff) tabs += tabBtn('attention', `📥 ${T('am_tab_attention')}${attention.length ? ` (${attention.length})` : ''}`);
+
+        let body = '';
+        if (cur === 'contact') {
+            body = canSend ? `
+                <div style="background:#f9fafb; border:1px solid #eee; padding:1rem; border-radius:8px; max-width:640px;">
+                    <select id="msgKind" style="margin-bottom:.4rem;"><option value="contact">${T('msg_kind_contact')}</option><option value="suggestion">${T('msg_kind_suggestion')}</option></select>
+                    <input id="msgSubject" placeholder="${T('msg_subject')}" style="width:100%; margin-bottom:.4rem;">
+                    <textarea id="msgBody" rows="4" placeholder="${T('msg_body_ph')}" style="width:100%;"></textarea>
+                    <button class="btn-primary" style="margin-top:.4rem;" onclick="dashboard.sendAdminMessage()">${T('msg_send')}</button>
+                    <div id="msgSendMsg" style="margin-top:.4rem;"></div>
+                </div>` : `<p style="color:#888;">${T('msg_no_perm')}</p>`;
+        } else if (cur === 'mine') {
+            body = mine.map(m => this._amThreadHtml(m, 'mine')).join('') || `<p style="color:#888;">${T('am_none_mine')}</p>`;
+        } else {
+            body = (attention.map(m => this._amThreadHtml(m, 'attention')).join('') || `<p style="color:#888;">${T('am_none_attention')}</p>`)
+                 + (byOthers.length ? `<h3 style="margin-top:1.5rem; color:#666;">${T('am_by_others')} (${byOthers.length})</h3>` + byOthers.map(m => this._amThreadHtml(m, 'attention')).join('') : '');
+        }
+
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>${T('nav_admin_messages')}</h2>
+                <div id="amTabs" style="display:flex; gap:.3rem; border-bottom:1px solid #e5e7eb; margin-bottom:1rem; flex-wrap:wrap;">${tabs}</div>
+                ${body}
+            </div>`;
+    }
+
+    _amThreadHtml(m, ctx) {
+        const T = (k) => this.t(k);
+        const esc = (s) => this._esc(s);
+        const me = auth.getUser().userId;
+        const mid = m.messageId;
+        const open = m.status === 'open';
+        const kindL = { suggestion: T('msg_kind_suggestion_badge'), contact: T('msg_kind_contact_badge'), question_suggestion: T('msg_kind_question_badge') };
+
+        const replies = (m.replies || []).map(r => `
+            <div style="border-top:1px dashed #e5e7eb; padding:.45rem 0;">
+                <small style="color:${r.action === 'forward' ? '#92400e' : '#888'};">
+                    ${r.action === 'forward' ? `↪️ ${T('am_forwarded')}: ` : ''}${T('am_from')} <strong>${esc(r.fromName)}</strong>${r.toName ? ` ${T('am_to')} <strong>${esc(r.toName)}</strong>` : ''} · ${new Date(r.at).toLocaleString(this._locale())}
+                </small>
+                ${r.body ? `<div style="white-space:pre-wrap; margin-top:.15rem;">${esc(r.body)}</div>` : ''}
+            </div>`).join('');
+
+        const statusLine = open
+            ? (m.assignedTo
+                ? `<span style="color:#92400e; font-size:.82rem;">⏳ ${T('am_awaiting')} ${esc(m.assignedToName || '')}</span>`
+                : `<span style="color:#888; font-size:.82rem;">📥 ${T('am_pool')}</span>`)
+            : `<span style="color:#16a34a; font-size:.82rem;">✔️ ${T('am_handled')}</span>`;
+
+        // staff reply: pick the recipient — the original sender or anyone in the chain
+        let recipientSel = '';
+        if (ctx === 'attention') {
+            const names = { [m.fromUserId]: m.fromName };
+            (m.replies || []).forEach(r => {
+                if (r.fromUserId) names[r.fromUserId] = r.fromName;
+                if (r.toUserId) names[r.toUserId] = r.toName;
+            });
+            const opts = Object.keys(names).filter(uid => uid && uid !== me)
+                .map(uid => `<option value="${uid}" ${uid === m.fromUserId ? 'selected' : ''}>${uid === m.fromUserId ? T('am_to_sender') + ' — ' : ''}${esc(names[uid] || '')}</option>`).join('');
+            recipientSel = `<div style="display:flex; gap:.4rem; align-items:center; margin-bottom:.3rem;"><label style="font-size:.82rem;">${T('am_reply_to')}:</label><select id="amTo_${mid}" style="flex:1;">${opts}</select></div>`;
+        }
+
+        const replyBox = `
+            <div style="margin-top:.5rem;">
+                ${recipientSel}
+                <textarea id="amReply_${mid}" rows="2" placeholder="${T('am_reply_ph')}" style="width:100%;"></textarea>
+                <button class="btn-primary" style="font-size:.82rem; margin-top:.3rem;" onclick="dashboard.amReply('${mid}','${ctx}')">💬 ${T('am_reply')}</button>
+                ${ctx === 'attention' ? `<button class="btn-secondary" style="font-size:.82rem; margin-top:.3rem;" onclick="dashboard.toggleMessageHandled('${mid}','${ctx}')">${open ? '✔️ ' + T('msg_mark_handled') : '↩️ ' + T('msg_reopen')}</button>` : ''}
+                <div id="amMsg_${mid}" style="margin-top:.3rem;"></div>
+            </div>`;
+
+        const forwardBox = ctx === 'attention' ? `
+            <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:.6rem; margin-top:.5rem;">
+                <div style="font-weight:600; font-size:.85rem; margin-bottom:.3rem;">↪️ ${T('am_forward_title')}</div>
+                <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
+                    <input id="amFwdQ_${mid}" placeholder="${T('am_fwd_search_ph')}" style="flex:1; min-width:140px;">
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.amSearchForwardUser('${mid}')">🔍 ${T('am_search')}</button>
+                </div>
+                <select id="amFwdSel_${mid}" style="width:100%; margin-top:.3rem; display:none;"></select>
+                <input id="amFwdNote_${mid}" placeholder="${T('am_fwd_note_ph')}" style="width:100%; margin-top:.3rem;">
+                <button class="btn-secondary" style="font-size:.8rem; margin-top:.3rem;" onclick="dashboard.amForward('${mid}')">↪️ ${T('am_forward')}</button>
+            </div>` : '';
+
+        return `
+            <div style="border:1px solid ${open ? '#e5e7eb' : '#e5e7eb'}; border-radius:8px; padding:.8rem; margin-bottom:.6rem; ${!open ? 'opacity:.65;' : ''} background:#fff;">
+                <div style="display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap;">
+                    <strong>${kindL[m.kind] || esc(m.kind || '')} · ${esc(m.subject) || T('rec_no_topic')}</strong>
+                    <small style="color:#888;">${T('am_from')} ${esc(m.fromName)} · ${new Date(m.createdAt).toLocaleString(this._locale())}</small>
+                </div>
+                <div style="margin:.3rem 0; white-space:pre-wrap;">${esc(m.body)}</div>
+                ${replies}
+                <div style="margin-top:.4rem;">${statusLine}</div>
+                ${(open || ctx === 'attention') ? replyBox : ''}
+                ${open ? forwardBox : ''}
+            </div>`;
+    }
+
+    async amReply(mid, ctx) {
+        const body = document.getElementById(`amReply_${mid}`)?.value.trim();
+        if (!body) { this.showMessage(this.t('fill_content'), 'error', `amMsg_${mid}`); return; }
+        const toSel = document.getElementById(`amTo_${mid}`);
+        const toUserId = toSel ? (toSel.value || null) : null;
+        try {
+            const res = await fetch(`/api/admin-messages/${mid}/reply`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ body, toUserId, action: 'reply' }) });
+            const d = await res.json(); if (!res.ok) throw new Error(d.error || this.t('err_generic'));
+            this._amRefresh(ctx === 'attention' ? 'attention' : 'mine');
+        } catch (e) { this.showMessage(e.message, 'error', `amMsg_${mid}`); }
+    }
+
+    async amSearchForwardUser(mid) {
+        const q = document.getElementById(`amFwdQ_${mid}`)?.value.trim() || '';
+        const sel = document.getElementById(`amFwdSel_${mid}`);
+        if (!sel) return;
+        if (q.length < 2) { this.showMessage(this.t('am_fwd_min_chars'), 'error', `amMsg_${mid}`); return; }
+        try {
+            const res = await fetch(`/api/users/lookup?q=${encodeURIComponent(q)}`, { headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const d = await res.json();
+            const results = d.results || [];
+            sel.innerHTML = results.length
+                ? results.map(u => `<option value="${u.userId}">${this._esc(u.name || u.username)} (${this.getUserTypeLabel(u.userType)})</option>`).join('')
+                : `<option value="">${this.t('am_no_results')}</option>`;
+            sel.style.display = '';
+        } catch {}
+    }
+
+    async amForward(mid) {
+        const toUserId = document.getElementById(`amFwdSel_${mid}`)?.value;
+        if (!toUserId) { this.showMessage(this.t('am_pick_user'), 'error', `amMsg_${mid}`); return; }
+        const note = document.getElementById(`amFwdNote_${mid}`)?.value.trim() || '';
+        try {
+            const res = await fetch(`/api/admin-messages/${mid}/reply`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` }, body: JSON.stringify({ body: note, toUserId, action: 'forward' }) });
+            const d = await res.json(); if (!res.ok) throw new Error(d.error || this.t('err_generic'));
+            this._amRefresh('attention');
+        } catch (e) { this.showMessage(e.message, 'error', `amMsg_${mid}`); }
+    }
+
+    async toggleMessageHandled(id, ctx) {
         try {
             const res = await fetch(`/api/admin-messages/${id}/handled`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             if (!res.ok) throw new Error((await res.json()).error || this.t('err_generic'));
-            this.showAdminMessagesView();
+            this._amRefresh(ctx || 'attention');
         } catch (e) { alert('❌ ' + e.message); }
     }
 
@@ -2399,8 +2891,9 @@ class Dashboard {
                 </div>
                 ${c.description ? `<div style="color:#777; font-size:.85rem;">${this._esc(c.description)}</div>` : ''}
                 <div style="color:#555; font-size:.85rem; margin-top:.2rem;">${T('comm_rule')}: ${ruleLabel[c.settings && c.settings.matchingRule] || '—'} · ${T('comm_active_systems')}: ${((c.settings && c.settings.enabledParts) || []).length}</div>
-                <div style="margin-top:.5rem; display:flex; gap:.4rem;">
+                <div style="margin-top:.5rem; display:flex; gap:.4rem; flex-wrap:wrap;">
                     <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.editCommunity('${c.id}')">✏️ ${T('btn_edit')}</button>
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.showCommunityQuestionnaireEditor('${c.id}')">🧾 ${T('comm_q_btn')}</button>
                     <button class="btn-secondary" style="font-size:.8rem; background:#dc2626; color:#fff;" onclick="dashboard.deleteCommunity('${c.id}')">🗑️ ${T('btn_delete')}</button>
                 </div>
             </div>`).join('');
@@ -2465,6 +2958,202 @@ class Dashboard {
             const res = await fetch(`/api/communities/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
             this.showCommunitiesView();
+        } catch (e) { alert('❌ ' + e.message); }
+    }
+
+    // ===== Community questionnaire editor (per-community questions/order/forbidden) =====
+    async showCommunityQuestionnaireEditor(cid) {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>📋 ${this.t('loading')}</p>`;
+        const H = { 'Authorization': `Bearer ${auth.getToken()}` };
+        let comm = null, questions = [];
+        try {
+            const cd = await (await fetch('/api/communities', { headers: H })).json();
+            comm = (cd.communities || []).find(x => x.id === cid) || null;
+            const qd = await (await fetch('/api/questions', { headers: H })).json();
+            questions = Array.isArray(qd) ? qd : (qd.questions || []);
+        } catch {}
+        if (!comm) { cc.innerHTML = `<p style="color:red;">❌ ${this.t('err_load')}</p>`; return; }
+        const cfg = comm.questionnaire || {};
+        const flow = cfg.flow || {};
+        this._cqCommunity = comm;
+        this._cqQuestions = questions;
+        this._cqOpts = {};
+        this._cq = {
+            mode: cfg.mode === 'custom' ? 'custom' : 'standard',
+            // no saved include-list yet → start with everything included
+            questionIds: (cfg.questionIds && cfg.questionIds.length) ? [...cfg.questionIds] : questions.map(q => q.questionId),
+            forbiddenQuestions: [...(cfg.forbiddenQuestions || [])],
+            flow: { startQuestionId: flow.startQuestionId || null, nodes: JSON.parse(JSON.stringify(flow.nodes || {})) },
+        };
+        // NOTE: no defaultNext key here — absent means "follow the questionnaire order"
+        // (linear fall-through); an explicit null means "end the questionnaire".
+        questions.forEach(q => { if (!this._cq.flow.nodes[q.questionId]) this._cq.flow.nodes[q.questionId] = { branches: [], priorityLevel: 1, requireImportance: true }; });
+        this.renderCommunityQuestionnaireEditor();
+    }
+
+    renderCommunityQuestionnaireEditor() {
+        const T = (k) => this.t(k);
+        const comm = this._cqCommunity, qs = this._cqQuestions, cq = this._cq;
+        const custom = cq.mode === 'custom';
+        const short = (t) => this._esc((t || '').slice(0, 45));
+        const qOpts = (sel) => qs.map(q => `<option value="${q.questionId}" ${sel === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
+        // branch select: empty = no branch (follow the default)
+        const nextOpts = (sel) => `<option value="">${T('cq_branch_default')}</option>` + qOpts(sel);
+        // default-next select: '' = follow questionnaire order (key absent), '__end__' = explicit end (null)
+        const defOpts = (n) => {
+            const cur = ('defaultNext' in n) ? (n.defaultNext || '__end__') : '';
+            return `<option value="" ${cur === '' ? 'selected' : ''}>${T('cq_next_linear')}</option>`
+                 + `<option value="__end__" ${cur === '__end__' ? 'selected' : ''}>${T('fe_end')}</option>`
+                 + qOpts(cur);
+        };
+        const startOpts = qs.map(q => `<option value="${q.questionId}" ${cq.flow.startQuestionId === q.questionId ? 'selected' : ''}>${short(q.text)}</option>`).join('');
+        const cards = qs.map(q => {
+            const qid = q.questionId;
+            const n = cq.flow.nodes[qid];
+            const included = cq.questionIds.includes(qid);
+            const forbidden = cq.forbiddenQuestions.includes(qid);
+            const opts = (q.options && q.options.length) ? q.options : ((q.type === 'yesno' || q.type === 'yes_no' || q.type === 'boolean') ? ['כן', 'לא'] : []);
+            this._cqOpts[qid] = opts;
+            const branchRows = opts.map((o, oi) => {
+                const b = (n.branches || []).find(x => x.answer === o);
+                return `<div style="display:flex; gap:.5rem; align-items:center; margin:.2rem 0;"><span style="min-width:120px; font-size:.85rem;">${T('fe_if_pre')}${this._esc(o)}${T('fe_if_post')}</span><select onchange="dashboard.cqSetBranch('${qid}',${oi},this.value)" style="flex:1;">${nextOpts(b ? b.next : '')}</select></div>`;
+            }).join('');
+            return `
+                <div id="cqCard_${qid}" style="border:1px solid ${forbidden ? '#fca5a5' : '#e5e7eb'}; border-radius:8px; padding:.8rem; margin-bottom:.6rem; ${(!included && custom) || forbidden ? 'opacity:.55; background:#fafafa;' : ''}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;">
+                        <strong>${short(q.text)}</strong> <small style="color:#888;">(${q.type || '—'})</small>
+                        <span style="display:inline-flex; gap:1rem;">
+                            ${custom ? `<label style="font-size:.85rem; display:inline-flex; align-items:center; gap:.3rem;"><input type="checkbox" ${included ? 'checked' : ''} onchange="dashboard.cqToggleInclude('${qid}',this.checked)"> ${T('cq_include')}</label>` : ''}
+                            <label style="font-size:.85rem; display:inline-flex; align-items:center; gap:.3rem; color:#b91c1c;"><input type="checkbox" ${forbidden ? 'checked' : ''} onchange="dashboard.cqToggleForbidden('${qid}',this.checked)"> 🚫 ${T('cq_forbidden')}</label>
+                        </span>
+                    </div>
+                    ${custom ? `
+                    <div style="display:grid; grid-template-columns:auto 1fr; gap:.5rem 1rem; margin-top:.5rem; align-items:center;">
+                        <label style="font-size:.85rem;">${T('fe_priority')}</label>
+                        <input type="number" min="1" value="${n.priorityLevel || 1}" onchange="dashboard.cqSetFlowField('${qid}','priorityLevel',this.value)" style="width:80px;">
+                        <label style="font-size:.85rem;">${T('fe_require_importance')}</label>
+                        <input type="checkbox" ${n.requireImportance ? 'checked' : ''} onchange="dashboard.cqSetFlowField('${qid}','requireImportance',this.checked)" style="width:18px; height:18px;">
+                        <label style="font-size:.85rem;">${T('fe_mirror')}</label>
+                        <input type="checkbox" ${n.mirror ? 'checked' : ''} onchange="dashboard.cqSetFlowField('${qid}','mirror',this.checked)" style="width:18px; height:18px;">
+                        <label style="font-size:.85rem;">${T('fe_default_next')}</label>
+                        <select onchange="dashboard.cqSetFlowField('${qid}','defaultNext',this.value)">${defOpts(n)}</select>
+                    </div>
+                    ${branchRows ? `<div style="margin-top:.5rem; background:#f9fafb; padding:.5rem; border-radius:6px;"><div style="font-size:.85rem; font-weight:600; margin-bottom:.2rem;">${T('fe_branch_title')}</div>${branchRows}</div>` : ''}` : ''}
+                </div>`;
+        }).join('');
+        document.getElementById('contentContainer').innerHTML = `
+            <div class="card">
+                <h2>🧾 ${T('cq_title')} — ${this._esc(comm.name)}</h2>
+                <p style="color:#555;">${T('cq_intro')}</p>
+                <div style="background:#f0f9ff; border:1px solid #bae6fd; padding:1rem; border-radius:8px; margin:1rem 0;">
+                    <div style="font-weight:600; margin-bottom:.4rem;">${T('cq_mode')}</div>
+                    <label style="display:block; margin:.2rem 0;"><input type="radio" name="cqMode" value="standard" ${!custom ? 'checked' : ''} onchange="dashboard.cqSetMode('standard')"> ${T('cq_mode_standard')} <small style="color:#777;">— ${T('cq_mode_standard_hint')}</small></label>
+                    <label style="display:block; margin:.2rem 0;"><input type="radio" name="cqMode" value="custom" ${custom ? 'checked' : ''} onchange="dashboard.cqSetMode('custom')"> ${T('cq_mode_custom')} <small style="color:#777;">— ${T('cq_mode_custom_hint')}</small></label>
+                </div>
+                <div style="background:#fef2f2; border:1px solid #fecaca; padding:.8rem; border-radius:8px; margin:0 0 1rem;">
+                    🚫 <strong>${T('cq_forbidden')}</strong> — ${T('cq_forbidden_hint')}
+                </div>
+                ${custom ? `<div class="form-group"><label>${T('fe_first_q')}</label><select id="cqStart" onchange="dashboard._cq.flow.startQuestionId=this.value||null">${startOpts}</select></div>` : ''}
+                <div>${cards || `<p style="color:#888;">${T('fe_no_questions')}</p>`}</div>
+                <div style="margin-top:1rem;">
+                    <button class="btn-primary" onclick="dashboard.saveCommunityQuestionnaire()">${T('cq_save')}</button>
+                    <button class="btn-secondary" onclick="dashboard.showCommunitiesView()">${T('btn_back')}</button>
+                </div>
+                <div id="cqMsg" style="margin-top:.5rem;"></div>
+            </div>`;
+    }
+
+    cqSetMode(mode) {
+        this._cq.mode = mode === 'custom' ? 'custom' : 'standard';
+        this.renderCommunityQuestionnaireEditor();
+    }
+    cqToggleInclude(qid, checked) {
+        this._cq.questionIds = this._cq.questionIds.filter(x => x !== qid);
+        if (checked) this._cq.questionIds.push(qid);
+        const card = document.getElementById(`cqCard_${qid}`);
+        if (card) { card.style.opacity = (checked && !this._cq.forbiddenQuestions.includes(qid)) ? '' : '.55'; card.style.background = checked ? '' : '#fafafa'; }
+    }
+    cqToggleForbidden(qid, checked) {
+        this._cq.forbiddenQuestions = this._cq.forbiddenQuestions.filter(x => x !== qid);
+        if (checked) this._cq.forbiddenQuestions.push(qid);
+        const card = document.getElementById(`cqCard_${qid}`);
+        if (card) { card.style.borderColor = checked ? '#fca5a5' : '#e5e7eb'; card.style.opacity = checked ? '.55' : ''; }
+    }
+    cqSetFlowField(qid, field, value) {
+        const n = this._cq.flow.nodes[qid]; if (!n) return;
+        if (field === 'priorityLevel') n.priorityLevel = parseInt(value) || 1;
+        else if (field === 'requireImportance' || field === 'mirror') n[field] = value;
+        else if (field === 'defaultNext') {
+            // '' = follow questionnaire order (remove the key); '__end__' = explicit end (null)
+            if (value === '') delete n.defaultNext;
+            else n.defaultNext = value === '__end__' ? null : value;
+        }
+        else n[field] = value || null;
+    }
+    cqSetBranch(qid, optIndex, next) {
+        const n = this._cq.flow.nodes[qid]; if (!n) return;
+        const answer = (this._cqOpts[qid] || [])[optIndex];
+        if (answer == null) return;
+        n.branches = (n.branches || []).filter(b => b.answer !== answer);
+        if (next) n.branches.push({ answer, next });
+    }
+    async saveCommunityQuestionnaire() {
+        const startSel = document.getElementById('cqStart');
+        if (startSel) this._cq.flow.startQuestionId = startSel.value || null;
+        // standard mode: don't persist an include-list snapshot — otherwise questions
+        // added later would silently start excluded if the admin ever switches to custom
+        const payload = { ...this._cq, questionIds: this._cq.mode === 'custom' ? this._cq.questionIds : [] };
+        try {
+            const res = await fetch(`/api/communities/${this._cqCommunity.id}/questionnaire`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${auth.getToken()}` },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showMessage('✅ ' + this.t('cq_saved'), 'success', 'cqMsg');
+        } catch (e) { this.showMessage(e.message, 'error', 'cqMsg'); }
+    }
+
+    // ===== Forbidden-question alerts (🔔) =====
+    async showQuestionnaireAlertsView() {
+        const cc = document.getElementById('contentContainer');
+        cc.innerHTML = `<p>📋 ${this.t('loading')}</p>`;
+        const T = (k) => this.t(k);
+        let alerts = [];
+        try { alerts = (await (await fetch('/api/questionnaire-alerts', { headers: { 'Authorization': `Bearer ${auth.getToken()}` } })).json()).alerts || []; } catch {}
+        const esc = (s) => this._esc(s);
+        const openCount = alerts.filter(a => a.status === 'open').length;
+        const rows = alerts.map(a => `
+            <div style="border:1px solid ${a.status === 'open' ? '#fca5a5' : '#e5e7eb'}; ${a.status === 'handled' ? 'opacity:.6;' : ''} border-radius:8px; padding:.8rem; margin-bottom:.5rem; background:${a.status === 'open' ? '#fef2f2' : '#fff'};">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;">
+                    <strong>👤 ${esc(a.userName || '')}</strong>
+                    <small style="color:#888;">🏘️ ${esc(a.communityName || '')} · ${new Date(a.createdAt).toLocaleString(this._locale())}</small>
+                </div>
+                <div style="margin-top:.4rem; font-size:.9rem; line-height:1.7;">
+                    <div>❓ ${T('qa_trigger_q')}: <strong>${esc(a.triggerQuestionText)}</strong></div>
+                    <div>💬 ${T('qa_trigger_answer')}: <strong>${esc(a.triggerAnswer)}</strong></div>
+                    <div>🚫 ${T('qa_forbidden_q')}: <strong>${esc(a.forbiddenQuestionText)}</strong></div>
+                </div>
+                <div style="color:#92400e; font-size:.85rem; margin-top:.4rem;">${T('qa_note')}</div>
+                ${a.status === 'handled' && a.handledByName ? `<div style="color:#888; font-size:.8rem; margin-top:.3rem;">✔️ ${esc(a.handledByName)} · ${a.handledAt ? new Date(a.handledAt).toLocaleString(this._locale()) : ''}</div>` : ''}
+                <div style="margin-top:.5rem;">
+                    <button class="btn-secondary" style="font-size:.8rem;" onclick="dashboard.toggleQuestionnaireAlert('${a.alertId}')">${a.status === 'open' ? '✔️ ' + T('qa_mark_handled') : '↩️ ' + T('qa_mark_open')}</button>
+                </div>
+            </div>`).join('');
+        cc.innerHTML = `
+            <div class="card">
+                <h2>${T('nav_questionnaire_alerts')}${openCount ? ` (${openCount})` : ''}</h2>
+                <p style="color:#555;">${T('qa_intro')}</p>
+                ${rows || `<p style="color:#888;">${T('qa_none')}</p>`}
+            </div>`;
+    }
+
+    async toggleQuestionnaireAlert(aid) {
+        try {
+            const res = await fetch(`/api/questionnaire-alerts/${aid}/handled`, { method: 'PUT', headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
+            const data = await res.json(); if (!res.ok) throw new Error(data.error || this.t('err_generic'));
+            this.showQuestionnaireAlertsView();
         } catch (e) { alert('❌ ' + e.message); }
     }
 
@@ -5307,11 +5996,31 @@ class Dashboard {
         `;
     }
 
-    // ===== Candidate offers tab — all offers, limited view of the other side,
-    // status + history, and a request-status-change control (needs approval). =====
-    async showOffersView() {
+    // ===== Offers hub: "my offers" + (for send_offers holders) "manage offers"
+    // as inner tabs of one screen. The old separate menu items were merged. =====
+    async showOffersView() { await this._ohPaint('mine'); }
+    async showOfferManager() { await this._ohPaint('mgr'); }
+
+    async _ohPaint(tab) {
         const cc = document.getElementById('contentContainer');
-        cc.innerHTML = `<p>${this.t('off_loading')}</p>`;
+        const T = (k) => this.t(k);
+        const canMgr = auth.getUser().userType === 'main_admin' || auth.hasPermission('send_offers');
+        const cur = (tab === 'mgr' && canMgr) ? 'mgr' : 'mine';
+        const tabBtn = (id, label) => `<button onclick="dashboard._ohPaint('${id}')" style="padding:.5rem 1.1rem; border:none; border-bottom:3px solid ${cur === id ? '#764ba2' : 'transparent'}; background:none; cursor:pointer; font-weight:${cur === id ? '700' : '400'}; font-size:.95rem;">${label}</button>`;
+        cc.innerHTML = `
+            <div class="card">
+                <h2>${T('off_title')}</h2>
+                ${canMgr ? `<div style="display:flex; gap:.3rem; border-bottom:1px solid #e5e7eb; margin-bottom:1rem; flex-wrap:wrap;">${tabBtn('mine', '💌 ' + T('oh_tab_mine'))}${tabBtn('mgr', '🛠️ ' + T('oh_tab_mgr'))}</div>` : ''}
+                <div id="offersHubBody"><p>${T('loading_short')}</p></div>
+            </div>`;
+        if (cur === 'mgr') await this._renderOfferManager(); else await this._renderMyOffers();
+    }
+
+    // "my offers" tab — all my offers, limited view of the other side, status +
+    // history, request-status-change control, and offers awaiting my approval
+    async _renderMyOffers() {
+        const el = document.getElementById('offersHubBody');
+        if (!el) return;
         const T = (k) => this.t(k);
         const H = { 'Authorization': `Bearer ${auth.getToken()}` };
         let mine = { offers: [], statuses: [] }, toApprove = { offers: [] };
@@ -5323,14 +6032,14 @@ class Dashboard {
             if (r1.ok) mine = await r1.json();
             if (r2.ok) toApprove = await r2.json();
         } catch (err) {
-            cc.innerHTML = `<p style="color:red;">❌ ${err.message}</p>`;
+            el.innerHTML = `<p style="color:red;">❌ ${err.message}</p>`;
             return;
         }
         this._offerStatuses = mine.statuses || this._offerStatuses || [];
         const myOffers = mine.offers || [];
         const pending = toApprove.offers || [];
         if (!myOffers.length && !pending.length) {
-            cc.innerHTML = `<div class="card"><h2>${T('off_title')}</h2><p style="color:#888; margin-top:1rem;">${T('off_none')}</p></div>`;
+            el.innerHTML = `<p style="color:#888; margin-top:1rem;">${T('off_none')}</p>`;
             return;
         }
         const approveSection = pending.length ? `
@@ -5339,10 +6048,10 @@ class Dashboard {
         const mySection = myOffers.length ? `
             <h3 style="color:#764ba2; border-bottom:1px solid #eee; ${pending.length ? 'margin-top:1.5rem;' : ''}">${T('off_my_title')} (${myOffers.length})</h3>
             ${myOffers.map(o => this._offerCardHtml(o)).join('')}` : '';
-        cc.innerHTML = `<div class="card"><h2>${T('off_title')}</h2><div style="margin-top:1rem;">${approveSection}${mySection}</div></div>`;
+        el.innerHTML = `<div style="margin-top:.5rem;">${approveSection}${mySection}</div>`;
     }
 
-    _offerApprovalCardHtml(o) {
+    _offerApprovalCardHtml(o, ctx) {
         const esc = (s) => this._esc(s);
         const p = o.pendingChange || {};
         return `
@@ -5353,18 +6062,18 @@ class Dashboard {
                 </div>
                 <div style="margin:.4rem 0; font-size:.9rem; color:#555;">${this.t('off_requested_by')}: ${esc(p.requestedByName)} → «${this.t(this._offerStatusMeta(p.requestedStatus)[0])}»${p.note ? ' · ' + esc(p.note) : ''}</div>
                 <div style="display:flex; gap:.4rem;">
-                    <button class="btn-secondary" style="font-size:.85rem; background:#059669; color:#fff;" onclick="dashboard.approveOfferInTab('${o.offerId}')">${this.t('off_approve')}</button>
-                    <button class="btn-secondary" style="font-size:.85rem;" onclick="dashboard.rejectOfferInTab('${o.offerId}')">${this.t('off_reject')}</button>
+                    <button class="btn-secondary" style="font-size:.85rem; background:#059669; color:#fff;" onclick="dashboard.approveOfferInTab('${o.offerId}','${ctx || ''}')">${this.t('off_approve')}</button>
+                    <button class="btn-secondary" style="font-size:.85rem;" onclick="dashboard.rejectOfferInTab('${o.offerId}','${ctx || ''}')">${this.t('off_reject')}</button>
                 </div>
             </div>`;
     }
-    async approveOfferInTab(id) { await this._offerTabAction(`/api/offers/${id}/approve`, 'POST'); }
-    async rejectOfferInTab(id) { await this._offerTabAction(`/api/offers/${id}/reject`, 'POST'); }
-    async _offerTabAction(url, method) {
+    async approveOfferInTab(id, ctx) { await this._offerTabAction(`/api/offers/${id}/approve`, 'POST', ctx); }
+    async rejectOfferInTab(id, ctx) { await this._offerTabAction(`/api/offers/${id}/reject`, 'POST', ctx); }
+    async _offerTabAction(url, method, ctx) {
         try {
             const r = await fetch(url, { method, headers: { 'Authorization': `Bearer ${auth.getToken()}` } });
             if (!r.ok) throw new Error((await r.json()).error || this.t('err_generic'));
-            this.showOffersView();
+            if (ctx === 'md') this._mdRenderOffers('pending'); else this.showOffersView();
         } catch (e) { alert('❌ ' + e.message); }
     }
 
@@ -5426,10 +6135,11 @@ class Dashboard {
         } catch (e) { alert('❌ ' + e.message); }
     }
 
-    // ===== Staff offer management: create offers, approve/reject candidate
-    // status requests, set status directly, and configure the approver. =====
-    async showOfferManager() {
-        const cc = document.getElementById('contentContainer');
+    // ===== Staff offer management ("manage offers" hub tab): create offers,
+    // approve/reject candidate status requests, set status, configure approver. =====
+    async _renderOfferManager() {
+        const cc = document.getElementById('offersHubBody');
+        if (!cc) return;
         cc.innerHTML = `<p>${this.t('loading_short')}</p>`;
         const H = { 'Authorization': `Bearer ${auth.getToken()}` };
         let offers = [], cands = [], settings = {};
@@ -5468,8 +6178,7 @@ class Dashboard {
             </div>`;
         }).join('') || `<p style="color:#888;">${this.t('off_none')}</p>`;
 
-        cc.innerHTML = `<div class="card">
-            <h2>${this.t('off_mgr_title')}</h2>
+        cc.innerHTML = `<div>
             <h3 style="color:#764ba2; border-bottom:1px solid #eee;">${this.t('off_create')}</h3>
             <div style="display:flex; gap:.4rem; align-items:end; flex-wrap:wrap;">
                 <div><label style="font-size:.8rem; display:block;">${this.t('off_pick_a')}</label><select id="offNewA">${candOpts}</select></div>

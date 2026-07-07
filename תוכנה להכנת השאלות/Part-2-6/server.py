@@ -27,10 +27,11 @@ CORS(app)
 # Configuration
 JWT_SECRET = os.environ.get('JWT_SECRET', 'shiduchim_system_secret_key_2026_very_secure_change_in_production')
 JWT_ALGORITHM = 'HS256'
-# Same env var db.py reads, so the SQLite DB *and* uploaded files share one
-# directory. On Railway, point DATA_DIR at the mounted volume so both persist
-# across redeploys; locally it defaults to ./data.
-DATA_DIR = os.environ.get('DATA_DIR', 'data')
+# Single source of truth for the data directory lives in db.py: an absolute
+# path next to the code (or the DATA_DIR env var, e.g. /data on Railway), so
+# the SQLite DB *and* uploaded files always share one directory regardless of
+# the CWD the server was started from.
+from db import DATA_DIR
 USERS_FILE = os.path.join(DATA_DIR, 'users.json')
 
 # Ensure data directory exists
@@ -59,6 +60,7 @@ from db import (
     load_audit_log, save_audit_log,
     load_security_settings, save_security_settings,
     load_communities, save_communities,
+    load_questionnaire_alerts, save_questionnaire_alerts,
     load_ui_overrides, save_ui_overrides,
     load_profile_fields, save_profile_fields, DEFAULT_PROFILE_FIELDS, sync_profile_field_defaults,
     load_permissions, save_permissions, ensure_permissions_seed, sync_permission_defaults,
@@ -133,7 +135,8 @@ def get_default_permissions_by_user_type(user_type):
             'add_categories', 'add_question', 'add_candidate', 'change_candidate_status',
             'add_note', 'add_recommendation', 'view_action_history', 'request_group_match',
             'view_candidate_answers', 'edit_user_info',
-            'view_public_profile', 'view_private_profile', 'upload_files'
+            'view_public_profile', 'view_private_profile', 'upload_files',
+            'view_questionnaire_alerts'
         ],
         'matchmaker': [
             'add_candidate', 'change_candidate_status', 'add_note', 'add_recommendation',
@@ -168,7 +171,7 @@ def get_default_permissions_by_user_type(user_type):
             'add_note', 'add_recommendation', 'view_action_history', 'request_group_match',
             'request_community_match', 'view_candidate_answers', 'view_public_profile',
             'view_private_profile', 'upload_files', 'create_community', 'manage_community',
-            'manage_community_changes', 'access_settings'
+            'manage_community_changes', 'view_questionnaire_alerts', 'access_settings'
         ],
         'community_support': [
             'add_candidate', 'add_note', 'add_recommendation', 'view_action_history',
@@ -616,6 +619,7 @@ def get_user(user_id):
             'profile': user['profile'],
             'permissions': user.get('permissions', []),
             'status': user['status'],
+            'communityId': user.get('communityId'),
             'createdAt': user['createdAt']
         })
     except Exception as e:
@@ -1469,6 +1473,12 @@ def get_questionnaire_flow_route():
         payload = verify_token(request)
         if not payload:
             return jsonify({'error': 'אין הרשאה'}), 401
+        # A community candidate receives the community's effective flow (custom flow
+        # in custom mode, otherwise the global one) with removed questions skipped over.
+        if payload.get('userType') == 'candidate':
+            _, qcfg = _user_community_qconfig(payload['userId'])
+            if qcfg:
+                return jsonify(_effective_flow_for(qcfg, load_questions()))
         return jsonify(load_questionnaire_flow())
     except Exception as e:
         print(f'Get questionnaire flow error: {e}')
@@ -1642,6 +1652,15 @@ def get_questions():
         if language:
             # default missing language to 'he' for backward compatibility
             questions = [q for q in questions if q.get('language', 'he') == language]
+
+        # A candidate belonging to a community with a questionnaire config receives
+        # only that community's questions (custom subset minus forbidden questions).
+        # Staff always see the full list. Helpers live in the community-questionnaire
+        # section further down.
+        if payload.get('userType') == 'candidate':
+            _, qcfg = _user_community_qconfig(payload['userId'])
+            if qcfg:
+                questions = _served_questions_for(questions, qcfg)
 
         return jsonify(questions)
     except Exception as e:
@@ -1863,6 +1882,10 @@ def submit_questionnaire():
 
         save_candidates(candidates)
 
+        # Alert the admins if any answer would (in the standard flow) have led to a
+        # question this candidate's community forbids. Never blocks the save.
+        _create_forbidden_question_alerts(user_id, answers)
+
         print(f'✅ Questionnaire submitted for user {user_id}')
         return jsonify({
             'success': True,
@@ -1907,6 +1930,8 @@ def save_questionnaire_progress():
             candidate['questionnaire'] = existing
             candidate['updatedAt'] = datetime.now().isoformat()
         save_candidates(candidates)
+        # Detect answers that lead (in the standard flow) to community-forbidden questions
+        _create_forbidden_question_alerts(user_id, progress['answers'])
         return jsonify({'success': True})
     except Exception as e:
         print(f'Save questionnaire progress error: {e}')
@@ -4118,6 +4143,20 @@ def create_match_request():
         results = results[:50]
 
         log = load_match_requests()
+        # rerunOf: refresh an existing logged request (results are never stored, so
+        # "show results" re-runs the same params) instead of appending a duplicate
+        rerun_id = data.get('rerunOf')
+        if rerun_id:
+            entry = next((r for r in log if r['requestId'] == rerun_id), None)
+            if entry and (entry.get('requestedBy') == payload['userId']
+                          or entry.get('assignedTo') == payload['userId']
+                          or has_permission(payload, 'view_match_history')):
+                entry.update({'type': mtype, 'params': params, 'label': label,
+                              'resultCount': len(results), 'blocked': blocked,
+                              'updatedAt': datetime.now().isoformat()})
+                save_match_requests(log)
+                return jsonify({'success': True, 'type': mtype, 'label': label, 'results': results,
+                                'resultCount': len(results), 'blocked': blocked, 'requestId': entry['requestId']})
         entry = {
             'requestId': 'mr_' + uuid4().hex[:10],
             'type': mtype, 'params': params, 'label': label,
@@ -4142,15 +4181,20 @@ def list_match_requests():
         if not payload:
             return jsonify({'error': 'אין הרשאה'}), 401
         see_all = has_permission(payload, 'view_match_history')
-        show_archived = request.args.get('archived') == 'true'
+        me = payload['userId']
+        # ?status=active|archived|cancelled (new); legacy ?archived=true still works
+        status = request.args.get('status')
+        if status not in ('active', 'archived', 'cancelled'):
+            status = 'archived' if request.args.get('archived') == 'true' else 'active'
         out = []
         for r in load_match_requests():
-            if not see_all and r.get('requestedBy') != payload['userId']:
+            # requests forwarded to me are mine to handle, even without view_match_history
+            if not see_all and r.get('requestedBy') != me and r.get('assignedTo') != me:
                 continue
-            if (r.get('status') == 'archived') != show_archived:
+            if (r.get('status') or 'active') != status:
                 continue
             out.append(r)
-        out.sort(key=lambda r: r.get('createdAt', ''), reverse=True)
+        out.sort(key=lambda r: r.get('updatedAt') or r.get('createdAt', ''), reverse=True)
         return jsonify({'requests': out})
     except Exception as e:
         print(f'List match requests error: {e}')
@@ -4175,6 +4219,65 @@ def archive_match_request(req_id):
     except Exception as e:
         print(f'Archive match request error: {e}')
         return jsonify({'error': 'שגיאה בארכוב בקשה'}), 500
+
+@app.route('/api/match-requests/<req_id>/status', methods=['PUT'])
+def set_match_request_status(req_id):
+    """Set a request's lifecycle status: active / archived / cancelled."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        new_status = (request.get_json() or {}).get('status')
+        if new_status not in ('active', 'archived', 'cancelled'):
+            return jsonify({'error': 'סטטוס לא חוקי'}), 400
+        log = load_match_requests()
+        entry = next((r for r in log if r['requestId'] == req_id), None)
+        if not entry:
+            return jsonify({'error': 'בקשה לא נמצאה'}), 404
+        me = payload['userId']
+        if not (has_permission(payload, 'manage_match_archive')
+                or entry.get('requestedBy') == me or entry.get('assignedTo') == me):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        entry['status'] = new_status
+        entry['updatedAt'] = datetime.now().isoformat()
+        save_match_requests(log)
+        return jsonify({'success': True, 'status': new_status})
+    except Exception as e:
+        print(f'Set match request status error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון בקשה'}), 500
+
+@app.route('/api/match-requests/<req_id>/assign', methods=['PUT'])
+def assign_match_request(req_id):
+    """Forward a match request to another user's care (or clear with toUserId=null)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not _is_staff_type(payload.get('userType')):
+            return jsonify({'error': 'רק בעל תפקיד יכול להעביר בקשה'}), 403
+        log = load_match_requests()
+        entry = next((r for r in log if r['requestId'] == req_id), None)
+        if not entry:
+            return jsonify({'error': 'בקשה לא נמצאה'}), 404
+        me = payload['userId']
+        if not (has_permission(payload, 'manage_match_archive')
+                or entry.get('requestedBy') == me or entry.get('assignedTo') == me):
+            return jsonify({'error': 'אין הרשאה'}), 403
+        to_user_id = (request.get_json() or {}).get('toUserId') or None
+        if to_user_id:
+            to_user = next((u for u in load_users() if u['userId'] == to_user_id), None)
+            if not to_user:
+                return jsonify({'error': 'משתמש היעד לא נמצא'}), 404
+            entry['assignedTo'], entry['assignedToName'] = to_user_id, _pa_user_name(to_user)
+        else:
+            entry['assignedTo'] = entry['assignedToName'] = None
+        entry['updatedAt'] = datetime.now().isoformat()
+        save_match_requests(log)
+        return jsonify({'success': True, 'assignedTo': entry['assignedTo'],
+                        'assignedToName': entry['assignedToName']})
+    except Exception as e:
+        print(f'Assign match request error: {e}')
+        return jsonify({'error': 'שגיאה בהעברת בקשה'}), 500
 
 # ==================== MATCHMAKER / CANDIDATE DESKS (parts 6-7) ====================
 
@@ -4412,7 +4515,24 @@ def set_rating_categories():
         print(f'Set rating categories error: {e}')
         return jsonify({'error': 'שגיאה'}), 500
 
-# ---- Messages / suggestions to management (suggest_to_admin, contact_management) ----
+# ---- Messages to management: threaded correspondence with forwarding ----
+# A message opens a THREAD. Staff can reply to the sender, reply to anyone in the
+# chain, or FORWARD the thread to any user (senior, colleague, or a plain user) for
+# help/decision. assignedTo = whose attention the thread currently awaits
+# (None + open = general pool for the admins). participants = everyone ever involved.
+
+def _is_staff_type(user_type):
+    """Any managerial role above candidate/recommender/parent (per spec)."""
+    return user_type not in ('candidate', 'recommender', 'parent', 'companion')
+
+def _normalize_admin_message(m):
+    """Backward compatibility: old flat records grow the threading fields."""
+    m.setdefault('assignedTo', None)
+    m.setdefault('assignedToName', None)
+    m.setdefault('participants', [m.get('fromUserId')])
+    m.setdefault('replies', [])
+    m.setdefault('updatedAt', m.get('createdAt'))
+    return m
 
 @app.route('/api/admin-messages', methods=['POST'])
 def send_admin_message():
@@ -4426,11 +4546,14 @@ def send_admin_message():
         if not (data.get('body') or '').strip():
             return jsonify({'error': 'חובה למלא תוכן'}), 400
         msgs = load_admin_messages()
+        now = datetime.now().isoformat()
         entry = {
             'messageId': 'msg_' + uuid4().hex[:10],
             'fromUserId': payload['userId'], 'fromName': payload.get('username', ''),
             'kind': data.get('kind', 'contact'), 'subject': (data.get('subject') or '').strip(),
-            'body': data['body'].strip(), 'status': 'open', 'createdAt': datetime.now().isoformat(),
+            'body': data['body'].strip(), 'status': 'open', 'createdAt': now,
+            'assignedTo': None, 'assignedToName': None,
+            'participants': [payload['userId']], 'replies': [], 'updatedAt': now,
         }
         msgs.append(entry)
         save_admin_messages(msgs)
@@ -4445,13 +4568,103 @@ def list_admin_messages():
         payload = verify_token(request)
         if not payload:
             return jsonify({'error': 'אין הרשאה'}), 401
+        me = payload['userId']
         is_admin = payload.get('userType') in ('main_admin', 'admin')
-        out = [m for m in load_admin_messages() if is_admin or m.get('fromUserId') == payload['userId']]
-        out.sort(key=lambda m: m.get('createdAt', ''), reverse=True)
-        return jsonify({'messages': out, 'isAdmin': is_admin})
+        is_staff = _is_staff_type(payload.get('userType'))
+        out = []
+        for m in load_admin_messages():
+            m = _normalize_admin_message(m)
+            if is_admin or m.get('fromUserId') == me or me in (m.get('participants') or []) \
+               or m.get('assignedTo') == me:
+                out.append(m)
+        out.sort(key=lambda m: m.get('updatedAt') or m.get('createdAt', ''), reverse=True)
+        # how many threads await THIS user's response (assigned to them, or — for
+        # admins — sitting unassigned in the pool); drives the home-tile badge
+        attention = sum(1 for m in out if m.get('status') == 'open'
+                        and (m.get('assignedTo') == me or (is_admin and not m.get('assignedTo'))))
+        return jsonify({'messages': out, 'isAdmin': is_admin, 'isStaff': is_staff,
+                        'attentionCount': attention if is_staff else 0})
     except Exception as e:
         print(f'List admin messages error: {e}')
         return jsonify({'error': 'שגיאה בשליפת פניות'}), 500
+
+@app.route('/api/admin-messages/<mid>/reply', methods=['POST'])
+def reply_admin_message(mid):
+    """Add a reply to a thread, or forward it to another user for handling.
+    Body: {body, toUserId?, action: 'reply'|'forward'}.
+    Routing: forward -> awaits toUserId; reply to the original sender -> back to the
+    pool (answered); reply to someone else in the chain -> awaits them; a reply from
+    the original sender reopens the thread and returns it to the last responder."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        me = payload['userId']
+        me_type = payload.get('userType')
+        is_admin = me_type in ('main_admin', 'admin')
+        is_staff = _is_staff_type(me_type)
+        msgs = load_admin_messages()
+        m = next((x for x in msgs if x['messageId'] == mid), None)
+        if not m:
+            return jsonify({'error': 'פנייה לא נמצאה'}), 404
+        _normalize_admin_message(m)
+        if not (is_admin or m['fromUserId'] == me or me in m['participants'] or m['assignedTo'] == me):
+            return jsonify({'error': 'אין לך גישה לפנייה זו'}), 403
+
+        data = request.get_json() or {}
+        action = 'forward' if data.get('action') == 'forward' else 'reply'
+        body = (data.get('body') or '').strip()
+        to_user_id = data.get('toUserId') or None
+        if action == 'forward' and not (is_staff or is_admin):
+            return jsonify({'error': 'רק בעל תפקיד יכול להעביר פנייה'}), 403
+        if action == 'forward' and not to_user_id:
+            return jsonify({'error': 'יש לבחור למי להעביר'}), 400
+        if action == 'reply' and not body:
+            return jsonify({'error': 'חובה למלא תוכן'}), 400
+
+        to_name = None
+        if to_user_id:
+            to_user = next((u for u in load_users() if u['userId'] == to_user_id), None)
+            if not to_user:
+                return jsonify({'error': 'משתמש היעד לא נמצא'}), 404
+            to_name = _pa_user_name(to_user)
+
+        now = datetime.now().isoformat()
+        is_sender = (m['fromUserId'] == me)
+        m['replies'].append({
+            'replyId': 'rp_' + uuid4().hex[:8],
+            'fromUserId': me, 'fromName': payload.get('username', ''),
+            'toUserId': to_user_id, 'toName': to_name,
+            'body': body, 'action': action, 'at': now,
+        })
+        for uid in (me, to_user_id):
+            if uid and uid not in m['participants']:
+                m['participants'].append(uid)
+
+        if action == 'forward':
+            m['assignedTo'], m['assignedToName'] = to_user_id, to_name
+        elif to_user_id:
+            # an answer delivered to the original sender leaves no one "owing" a reply
+            if to_user_id == m['fromUserId']:
+                m['assignedTo'] = m['assignedToName'] = None
+            else:
+                m['assignedTo'], m['assignedToName'] = to_user_id, to_name
+        elif is_sender:
+            # requester replied: return the thread to the last person who responded
+            last = next((r for r in reversed(m['replies'][:-1]) if r['fromUserId'] != me), None)
+            m['assignedTo'] = last['fromUserId'] if last else None
+            m['assignedToName'] = last['fromName'] if last else None
+        else:
+            m['assignedTo'] = m['assignedToName'] = None   # staff answered the thread
+
+        if is_sender:
+            m['status'] = 'open'                            # requester activity reopens
+        m['updatedAt'] = now
+        save_admin_messages(msgs)
+        return jsonify({'success': True, 'item': m})
+    except Exception as e:
+        print(f'Reply admin message error: {e}')
+        return jsonify({'error': 'שגיאה בשליחת תשובה'}), 500
 
 @app.route('/api/admin-messages/<mid>/handled', methods=['PUT'])
 def handle_admin_message(mid):
@@ -4459,13 +4672,19 @@ def handle_admin_message(mid):
         payload = verify_token(request)
         if not payload:
             return jsonify({'error': 'אין הרשאה'}), 401
-        if payload.get('userType') not in ('main_admin', 'admin'):
-            return jsonify({'error': 'אין הרשאה'}), 403
+        me = payload['userId']
+        me_type = payload.get('userType')
         msgs = load_admin_messages()
         m = next((x for x in msgs if x['messageId'] == mid), None)
         if not m:
             return jsonify({'error': 'פנייה לא נמצאה'}), 404
+        _normalize_admin_message(m)
+        is_admin = me_type in ('main_admin', 'admin')
+        involved_staff = _is_staff_type(me_type) and (m['assignedTo'] == me or me in m['participants'])
+        if not (is_admin or involved_staff):
+            return jsonify({'error': 'אין הרשאה'}), 403
         m['status'] = 'handled' if m.get('status') == 'open' else 'open'
+        m['updatedAt'] = datetime.now().isoformat()
         save_admin_messages(msgs)
         return jsonify({'success': True, 'status': m['status']})
     except Exception as e:
@@ -4562,7 +4781,15 @@ def list_communities_route():
         payload = verify_token(request)
         if not payload:
             return jsonify({'error': 'אין הרשאה'}), 401
-        return jsonify({'communities': load_communities()})
+        comms = load_communities()
+        # The questionnaire config (incl. the forbidden-question list and flow) is a
+        # staff-level detail — strip it for everyone else (candidates only ever need
+        # community names; their questionnaire is filtered server-side anyway).
+        if not (payload.get('userType') in ('main_admin', 'admin')
+                or has_permission(payload, 'manage_community')
+                or has_permission(payload, 'view_questionnaire_alerts')):
+            comms = [{k: v for k, v in c.items() if k != 'questionnaire'} for c in comms]
+        return jsonify({'communities': comms})
     except Exception as e:
         print(f'List communities error: {e}')
         return jsonify({'error': 'שגיאה בשליפת קהילות'}), 500
@@ -4640,6 +4867,263 @@ def set_user_community(user_id):
     except Exception as e:
         print(f'Set user community error: {e}')
         return jsonify({'error': 'שגיאה בשיוך לקהילה'}), 500
+
+# ==================== COMMUNITY QUESTIONNAIRES + FORBIDDEN-QUESTION ALERTS ====================
+# A community may define its own questionnaire (top-level 'questionnaire' key on the
+# community object — deliberately outside 'settings', which the general PUT rebuilds):
+#   {mode: 'standard'|'custom', questionIds: [...], forbiddenQuestions: [...],
+#    flow: {startQuestionId, nodes}}
+# - standard: the global questionnaire minus forbiddenQuestions.
+# - custom:   only questionIds (minus forbiddenQuestions), ordered/branched by the
+#             community's own flow.
+# Forbidden questions are never served to the community's candidates. The serving
+# endpoints (/api/questions, /api/questionnaire/flow) rewrite every flow pointer that
+# lands on a removed question so the candidate silently skips it; when a saved answer
+# would — in the STANDARD flow — have led to a forbidden question, a questionnaire
+# alert is created so the admin can consider moving the candidate to a regular track.
+
+def _normalized_qconfig(comm):
+    cfg = (comm or {}).get('questionnaire') or {}
+    flow = cfg.get('flow') or {}
+    return {
+        'mode': cfg.get('mode') if cfg.get('mode') in ('standard', 'custom') else 'standard',
+        'questionIds': [q for q in (cfg.get('questionIds') or []) if isinstance(q, str)],
+        'forbiddenQuestions': [q for q in (cfg.get('forbiddenQuestions') or []) if isinstance(q, str)],
+        'flow': {'startQuestionId': flow.get('startQuestionId'), 'nodes': flow.get('nodes') or {}},
+    }
+
+def _user_community_qconfig(user_id):
+    """Resolve a user's community and its questionnaire config: (community, config).
+    config is None when the user has no community or the community has no config."""
+    u = next((x for x in load_users() if x['userId'] == user_id), None)
+    cid = u.get('communityId') if u else None
+    if not cid:
+        return None, None
+    comm = next((c for c in load_communities() if c['id'] == cid), None)
+    if not comm or not comm.get('questionnaire'):
+        return comm, None
+    return comm, _normalized_qconfig(comm)
+
+def _served_questions_for(questions, cfg):
+    """The questions a community candidate actually receives (global order preserved).
+    Custom mode with an empty include-list behaves like standard, so a half-configured
+    community never gets an empty questionnaire."""
+    if not cfg:
+        return questions
+    forbidden = set(cfg['forbiddenQuestions'])
+    if cfg['mode'] == 'custom' and cfg['questionIds']:
+        included = set(cfg['questionIds'])
+        return [q for q in questions if q['questionId'] in included and q['questionId'] not in forbidden]
+    return [q for q in questions if q['questionId'] not in forbidden]
+
+def _resolve_flow_next(node, answer):
+    """Server-side mirror of the client's computeNextId flow-node step: exact-string
+    branch match first, then defaultNext. Returns the next questionId, '' for an
+    explicit end, or None when the node doesn't decide (client falls back to linear
+    order). Distinguishing '' from None mirrors the client's defaultNext semantics."""
+    if not node:
+        return None
+    for b in (node.get('branches') or []):
+        if b.get('answer') == answer:
+            return b.get('next') or ''
+    if 'defaultNext' in node:
+        return node.get('defaultNext') or ''
+    return None
+
+def _effective_flow_for(cfg, questions):
+    """The flow served to a community candidate: the community's own flow (custom
+    mode) or the global one, with every pointer that lands on a non-served question
+    redirected forward — so the candidate skips it without the questionnaire ending
+    prematurely (the client treats a pointer to an unknown question as completion)."""
+    base = cfg['flow'] if (cfg and cfg['mode'] == 'custom') else load_questionnaire_flow()
+    if not cfg:
+        return base
+    served = {q['questionId'] for q in _served_questions_for(questions, cfg)}
+    nodes = base.get('nodes') or {}
+    # The walk must stay within one language: the client's questionMap holds only the
+    # UI language's questions (/api/questions?language=X), so a rewritten pointer that
+    # crosses languages would name an unknown question — which the client treats as
+    # end-of-questionnaire (silent early submit). Successors are therefore looked up
+    # in the per-language order, and the walk only stops on a served SAME-language question.
+    lang_of = {q['questionId']: q.get('language', 'he') for q in questions}
+    ids_by_lang = {}
+    for q in questions:
+        ids_by_lang.setdefault(q.get('language', 'he'), []).append(q['questionId'])
+
+    def skip_forward(qid):
+        """Where a pointer to a skipped question really leads: follow that question's
+        own next (or its linear successor in the same language) until reaching a
+        served same-language question or the end."""
+        lang = lang_of.get(qid, 'he')
+        linear = ids_by_lang.get(lang, [])
+        seen = set()
+        while qid and not (qid in served and lang_of.get(qid, 'he') == lang):
+            if qid in seen:
+                return ''                              # defensive: cycle among skipped questions
+            seen.add(qid)
+            node = nodes.get(qid)
+            if node and 'defaultNext' in node:
+                qid = node.get('defaultNext') or ''
+            else:
+                try:
+                    i = linear.index(qid)
+                except ValueError:
+                    return ''                          # hopped outside the language — end
+                qid = linear[i + 1] if i + 1 < len(linear) else ''
+        return qid or ''
+
+    def redirect(p):
+        if not p:
+            return p                                   # None/'' keep their end-semantics
+        return p if p in served else skip_forward(p)
+
+    out_nodes = {}
+    for qid, node in nodes.items():
+        if qid not in served or not isinstance(node, dict):
+            continue
+        n2 = dict(node)
+        if 'defaultNext' in n2:
+            n2['defaultNext'] = redirect(n2.get('defaultNext'))
+        n2['branches'] = [dict(b, next=redirect(b.get('next'))) for b in (node.get('branches') or []) if isinstance(b, dict)]
+        out_nodes[qid] = n2
+    return {'startQuestionId': redirect(base.get('startQuestionId')) or None, 'nodes': out_nodes}
+
+def _create_forbidden_question_alerts(user_id, answers):
+    """Called after questionnaire answers are saved. For every answer that would —
+    in the STANDARD flow — have led to a question the candidate's community forbids,
+    record an alert for the admins (one per user+forbidden question). Alerts must
+    never break the questionnaire save, so everything is wrapped."""
+    try:
+        comm, cfg = _user_community_qconfig(user_id)
+        if not cfg or not cfg['forbiddenQuestions']:
+            return
+        forbidden = set(cfg['forbiddenQuestions'])
+        nodes = (load_questionnaire_flow() or {}).get('nodes') or {}
+        alerts = load_questionnaire_alerts()
+        # dedup includes the community: a candidate who moved to another community
+        # can still raise a fresh alert visible to the NEW community's staff
+        existing = {(a.get('userId'), a.get('forbiddenQuestionId'), a.get('communityId')) for a in alerts}
+        q_by_id = None
+        user = cand = None
+        added = False
+        for qid, ans in (answers or {}).items():
+            nxt = _resolve_flow_next(nodes.get(qid), ans)
+            if not nxt or nxt not in forbidden or (user_id, nxt, comm['id']) in existing:
+                continue
+            if q_by_id is None:                        # lazy — most saves create no alert
+                q_by_id = {q['questionId']: q for q in load_questions()}
+                user = next((u for u in load_users() if u['userId'] == user_id), None)
+                cand = next((c for c in load_candidates() if c.get('userId') == user_id), None)
+            profile = (user or {}).get('profile') or {}
+            display = ' '.join(filter(None, [profile.get('firstName'), profile.get('lastName')])).strip() \
+                      or (user or {}).get('username') or ''
+            alerts.append({
+                'alertId': 'qa_' + uuid4().hex[:10],
+                'candidateId': (cand or {}).get('candidateId'),
+                'userId': user_id,
+                'userName': display,
+                'communityId': comm['id'],
+                'communityName': comm.get('name', ''),
+                'triggerQuestionId': qid,
+                'triggerQuestionText': (q_by_id.get(qid) or {}).get('text', ''),
+                'triggerAnswer': ans,
+                'forbiddenQuestionId': nxt,
+                'forbiddenQuestionText': (q_by_id.get(nxt) or {}).get('text', ''),
+                'status': 'open',
+                'createdAt': datetime.now().isoformat(),
+                'handledBy': None, 'handledByName': None, 'handledAt': None,
+            })
+            existing.add((user_id, nxt, comm['id']))
+            added = True
+        if added:
+            save_questionnaire_alerts(alerts)
+            print(f'🔔 Forbidden-question alert(s) created for user {user_id}')
+    except Exception as e:
+        print(f'Forbidden-question alert error: {e}')
+
+@app.route('/api/communities/<cid>/questionnaire', methods=['PUT'])
+def set_community_questionnaire(cid):
+    """Save a community's questionnaire config (mode + included/forbidden questions + flow)."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'manage_community'):
+            return jsonify({'error': 'אין לך הרשאה לנהל קהילה'}), 403
+        comms = load_communities()
+        c = next((x for x in comms if x['id'] == cid), None)
+        if not c:
+            return jsonify({'error': 'קהילה לא נמצאה'}), 404
+        data = request.get_json() or {}
+        known = {q['questionId'] for q in load_questions()}
+        flow = data.get('flow') or {}
+        cfg = {
+            'mode': data.get('mode') if data.get('mode') in ('standard', 'custom') else 'standard',
+            'questionIds': [q for q in (data.get('questionIds') or []) if q in known],
+            'forbiddenQuestions': [q for q in (data.get('forbiddenQuestions') or []) if q in known],
+            'flow': {'startQuestionId': flow.get('startQuestionId'), 'nodes': flow.get('nodes') or {}},
+        }
+        c['questionnaire'] = cfg
+        save_communities(comms)
+        return jsonify({'success': True, 'message': 'שאלון הקהילה נשמר', 'questionnaire': cfg})
+    except Exception as e:
+        print(f'Set community questionnaire error: {e}')
+        return jsonify({'error': 'שגיאה בשמירת שאלון הקהילה'}), 500
+
+@app.route('/api/questionnaire-alerts', methods=['GET'])
+def list_questionnaire_alerts_route():
+    """Forbidden-question alerts. main_admin/admin see all; community-scoped staff
+    see only their own community's alerts."""
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'view_questionnaire_alerts'):
+            return jsonify({'error': 'אין לך הרשאה לצפות בהתראות שאלון'}), 403
+        alerts = load_questionnaire_alerts()
+        if payload.get('userType') not in ('main_admin', 'admin'):
+            me = next((u for u in load_users() if u['userId'] == payload['userId']), None)
+            my_cid = (me or {}).get('communityId')
+            alerts = [a for a in alerts if my_cid and a.get('communityId') == my_cid]
+        alerts = sorted(alerts, key=lambda a: a.get('createdAt') or '', reverse=True)
+        return jsonify({'alerts': alerts,
+                        'openCount': sum(1 for a in alerts if a.get('status') == 'open')})
+    except Exception as e:
+        print(f'List questionnaire alerts error: {e}')
+        return jsonify({'error': 'שגיאה בשליפת התראות'}), 500
+
+@app.route('/api/questionnaire-alerts/<aid>/handled', methods=['PUT'])
+def toggle_questionnaire_alert_route(aid):
+    try:
+        payload = verify_token(request)
+        if not payload:
+            return jsonify({'error': 'אין הרשאה'}), 401
+        if not has_permission(payload, 'view_questionnaire_alerts'):
+            return jsonify({'error': 'אין לך הרשאה לטפל בהתראות שאלון'}), 403
+        alerts = load_questionnaire_alerts()
+        a = next((x for x in alerts if x.get('alertId') == aid), None)
+        if not a:
+            return jsonify({'error': 'התראה לא נמצאה'}), 404
+        # same community scoping as the list endpoint: community staff may only
+        # handle their own community's alerts
+        if payload.get('userType') not in ('main_admin', 'admin'):
+            me = next((u for u in load_users() if u['userId'] == payload['userId']), None)
+            my_cid = (me or {}).get('communityId')
+            if not my_cid or a.get('communityId') != my_cid:
+                return jsonify({'error': 'אין לך הרשאה לטפל בהתראה זו'}), 403
+        if a.get('status') == 'open':
+            a['status'] = 'handled'
+            a['handledBy'] = payload['userId']
+            a['handledByName'] = payload.get('username', '')
+            a['handledAt'] = datetime.now().isoformat()
+        else:
+            a['status'] = 'open'
+            a['handledBy'] = a['handledByName'] = a['handledAt'] = None
+        save_questionnaire_alerts(alerts)
+        return jsonify({'success': True, 'status': a['status']})
+    except Exception as e:
+        print(f'Toggle questionnaire alert error: {e}')
+        return jsonify({'error': 'שגיאה בעדכון התראה'}), 500
 
 # ==================== ARCHIVE & STATUS ====================
 
