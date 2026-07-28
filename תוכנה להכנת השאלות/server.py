@@ -17,6 +17,15 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 import threading
 
+# Google Sheets/Drive libraries
+try:
+    from google.oauth2.service_account import Credentials
+    from google.auth.transport.requests import Request
+    from googleapiclient.discovery import build
+    GOOGLE_AVAILABLE = True
+except ImportError:
+    GOOGLE_AVAILABLE = False
+
 app = Flask(__name__, static_folder='static', template_folder='templates')
 CORS(app)
 
@@ -59,7 +68,113 @@ def init_db():
 
 init_db()
 
-# Google Sheets API setup
+# ==================== GOOGLE SHEETS SETUP ====================
+SHEETS_FOLDER_ID = os.environ.get('GOOGLE_SHEETS_FOLDER_ID', '')
+USE_GOOGLE_SHEETS = GOOGLE_AVAILABLE and bool(SHEETS_FOLDER_ID)
+
+def get_google_service():
+    """Get authorized Google Sheets service"""
+    try:
+        creds_json = os.environ.get('GOOGLE_CREDENTIALS_JSON')
+        if not creds_json:
+            return None
+        creds_dict = json.loads(creds_json)
+        credentials = Credentials.from_service_account_info(
+            creds_dict,
+            scopes=['https://www.googleapis.com/auth/drive', 'https://www.googleapis.com/auth/spreadsheets']
+        )
+        return build('sheets', 'v4', credentials=credentials), build('drive', 'v3', credentials=credentials)
+    except Exception as e:
+        print(f"Google Sheets setup error: {e}")
+        return None, None
+
+def get_or_create_monthly_sheet(date_obj):
+    """Get or create monthly spreadsheet in Google Drive"""
+    if not USE_GOOGLE_SHEETS:
+        return None
+
+    try:
+        sheets_service, drive_service = get_google_service()
+        if not sheets_service:
+            return None
+
+        month_year = date_obj.strftime('%Y-%m')
+        month_name = date_obj.strftime('%B %Y')  # e.g., "July 2026"
+        filename = f"Question Forms Results - {month_name}.xlsx"
+
+        # Create folder for month if needed
+        folder_name = month_year
+        query = f"name='{folder_name}' and '{SHEETS_FOLDER_ID}' in parents and trashed=false"
+        results = drive_service.files().list(q=query, spaces='drive', pageSize=1).execute()
+
+        if not results.get('files'):
+            folder_metadata = {'name': folder_name, 'parents': [SHEETS_FOLDER_ID], 'mimeType': 'application/vnd.google-apps.folder'}
+            folder = drive_service.files().create(body=folder_metadata, fields='id').execute()
+            folder_id = folder.get('id')
+        else:
+            folder_id = results['files'][0]['id']
+
+        # Create or get spreadsheet
+        query = f"name='{filename}' and '{folder_id}' in parents and trashed=false"
+        results = drive_service.files().list(q=query, spaces='drive', pageSize=1).execute()
+
+        if results.get('files'):
+            return results['files'][0]['id']
+
+        # Create new spreadsheet
+        spreadsheet_body = {'properties': {'title': filename}}
+        spreadsheet = sheets_service.spreadsheets().create(body=spreadsheet_body).execute()
+        spreadsheet_id = spreadsheet['spreadsheetId']
+
+        # Move to folder
+        drive_service.files().update(fileId=spreadsheet_id, addParents=folder_id).execute()
+
+        return spreadsheet_id
+    except Exception as e:
+        print(f"Error with Google Sheets: {e}")
+        return None
+
+def append_to_sheet(spreadsheet_id, sheet_name, values):
+    """Append row to Google Sheet"""
+    if not USE_GOOGLE_SHEETS or not spreadsheet_id:
+        return False
+
+    try:
+        sheets_service, _ = get_google_service()
+        if not sheets_service:
+            return False
+
+        # Ensure sheet exists
+        sheet_metadata = sheets_service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
+        sheets = {sheet['properties']['title']: sheet['properties']['sheetId'] for sheet in sheet_metadata['sheets']}
+
+        if sheet_name not in sheets:
+            request = {'addSheet': {'properties': {'title': sheet_name}}}
+            sheets_service.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={'requests': [request]}).execute()
+
+            # Add headers
+            headers = ['אימייל', 'שם', 'משפחה', 'עיר', 'טלפון', 'ציון', 'תאריך']
+            sheets_service.spreadsheets().values().append(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{sheet_name}'!A:G",
+                valueInputOption='RAW',
+                body={'values': [headers]}
+            ).execute()
+
+        # Append data
+        sheets_service.spreadsheets().values().append(
+            spreadsheetId=spreadsheet_id,
+            range=f"'{sheet_name}'!A:G",
+            valueInputOption='RAW',
+            body={'values': [values]}
+        ).execute()
+
+        return True
+    except Exception as e:
+        print(f"Error appending to sheet: {e}")
+        return False
+
+# ==================== QUIZ DATA SETUP ====================
 SPREADSHEET_ID = '1MCSqU5JBW5el-VIfbG-4uRnyxB1c_5Ox'
 USE_TEST_DATA = os.environ.get('USE_TEST_DATA', 'true').lower() == 'true'
 
@@ -288,7 +403,24 @@ def submit_answers():
             VALUES (?, ?, ?, ?)
         ''', (email, date, final_score, json.dumps(results)))
         conn.commit()
+        # Get student info for export
+        c.execute('SELECT first_name, last_name, city, phone FROM students WHERE email = ?', (email,))
+        student = c.fetchone()
         conn.close()
+
+        # Export to Google Sheets (background task)
+        if USE_GOOGLE_SHEETS and student:
+            first_name, last_name, city, phone = student
+            try:
+                date_obj = datetime.now()
+                sheet_id = get_or_create_monthly_sheet(date_obj)
+                if sheet_id:
+                    sheet_name = date  # Use Hebrew date as sheet name
+                    row_data = [email, first_name, last_name, city, phone, final_score, date]
+                    append_to_sheet(sheet_id, sheet_name, row_data)
+            except Exception as e:
+                print(f"Google Sheets export error: {e}")
+
         # Generate PDF if requested
         pdf_url = None
         if send_pdf:
