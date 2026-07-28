@@ -1,269 +1,120 @@
-# 📋 מכין השאלות - הנחיות התקנה והפעלה
+# 📝 Question Forms Automation
 
-## 🎯 תיאור קצר
-תוכנה מקצועית לניהול בנק שאלות למערכות שידוכים ודייטינג.
-- ✅ קובץ יחיד - אין צורך בהתקנות
-- ✅ עברית מלאה (RTL)
-- ✅ שמירה אוטומטית
-- ✅ ייצוא/ייבוא JSON
+Dynamic Hebrew test forms application that reads questions from Google Sheets and provides instant scoring.
 
----
+## 🎯 Features
 
-## 🚀 שלבי הפעלה מהירים
+- **Google Sheets Integration** — Read questions directly from a spreadsheet
+- **Dynamic Forms** — Automatically generates quizzes based on Hebrew dates
+- **Instant Scoring** — Real-time answer validation with visual feedback (0-100%)
+- **Hebrew Support** — Full RTL interface in Hebrew
+- **Responsive Design** — Works on desktop and mobile
+- **Railway Ready** — One-click deployment with Docker
 
-### **אפשרות 1: פתח ישירות בדפדפן (המומלצת)**
+## 🚀 Quick Start
 
-1. **מצא את הקובץ:** `index.html`
-2. **פתח בדפדפן:**
-   - 🖥️ Windows: כפול-קליק על הקובץ
-   - 🖱️ או: גרור את הקובץ לדפדפן (Chrome, Firefox, Edge, Safari)
-3. ✅ **התוכנה תפתח מיד!**
+### Local Development
 
----
-
-### **אפשרות 2: הפעלה עם שרת (מומלץ יותר)**
-
-**A) Windows - הרץ את הקובץ batch:**
 ```bash
-# 1. חפש: run-server.bat בתיקייה
-# 2. כפול-קליק על הקובץ
-# 3. טרמינל יפתח
-# 4. גש ל: http://localhost:8000
-# 5. סגור עם: Ctrl+C בטרמינל
+# Install dependencies
+pip install -r requirements.txt
+
+# Set test data mode
+export USE_TEST_DATA=true
+
+# Run server
+python server.py
 ```
 
-**B) Mac/Linux - הרץ terminal:**
+Visit `http://localhost:5000`
+
+### With Google Sheets (Production)
+
+1. Set up Google Sheets API credentials
+2. Export credentials as JSON
+3. Set environment variable:
+   ```bash
+   export GOOGLE_CREDENTIALS_JSON='{"type":"service_account",...}'
+   export USE_TEST_DATA=false
+   ```
+4. Update `SPREADSHEET_ID` in `server.py`
+
+## 📊 Google Sheets Format
+
+Expected columns:
+- **K** — תאריך עברי (Hebrew date)
+- **D** — תיאור הטופס (Form description)
+- **E** — השאלה (Question)
+- **F, G, H** — תשובה 1, 2, 3 (Answer options)
+- **I** — תשובה נכונה (1, 2, or 3 for correct answer)
+
+## 🛠️ Deployment
+
+### Railway
+
 ```bash
-# 1. פתח Terminal
-# 2. נווט לתיקייה:
-cd "path/to/questions-app"
+# Push to GitHub
+git push origin main
 
-# 3. הרץ את השרת:
-python3 -m http.server 8000
-
-# 4. גש ל: http://localhost:8000
-# 5. עצור עם: Ctrl+C
+# Connect to Railway
+# 1. Create new project
+# 2. Connect GitHub repo
+# 3. Set variables:
+#    - GOOGLE_CREDENTIALS_JSON (if using real Sheets)
+#    - USE_TEST_DATA=false (if using real Sheets)
 ```
 
-**C) ידני - Python:**
+### Environment Variables
+
+- `PORT` — Port to run on (default: 5000)
+- `FLASK_ENV` — development/production
+- `USE_TEST_DATA` — true/false (use included test data)
+- `GOOGLE_CREDENTIALS_JSON` — Google service account credentials (JSON string)
+
+## 📁 Project Structure
+
+```
+.
+├── server.py              # Flask backend
+├── requirements.txt       # Python dependencies
+├── Dockerfile            # Docker configuration
+├── Procfile              # Heroku/Railway config
+├── templates/
+│   └── index.html        # Main HTML template
+└── static/
+    ├── script.js         # Frontend logic
+    └── style.css         # Styling
+```
+
+## 🎨 UI Flow
+
+1. **Date Selection** — Choose a date from available options
+2. **Quiz** — Answer 3 questions per date
+3. **Results** — View score and correct answers
+
+## 📋 Test Data
+
+Includes sample data with 2 dates and 3 questions each:
+- ו' שבת ואתחנן (Parsha Va'etchanan)
+- א' שבת יתרו (Parsha Yitro)
+
+## 🔧 Development
+
+Run tests locally:
 ```bash
-# בכל מקום בשורת הפקודה:
-python -m http.server 8000 --directory /path/to/folder
+export USE_TEST_DATA=true
+python -c "
+import server
+data = server.get_sheets_data()
+by_date = server.group_questions_by_date(data)
+print(f'Dates: {list(by_date.keys())}')
+"
 ```
 
----
+## 📄 License
 
-## 📁 מבנה הקבצים
+MIT — Feel free to use and modify
 
-```
-מכין השאלות/
-├── 📄 index.html              ← 🎯 הקובץ הראשי (הכל בתוכו!)
-├── 📋 README.md               ← ملف זה
-├── 📊 SUMMARY_FINAL.md        ← סיכום מפורט מלא
-├── 🏃 run-server.bat          ← להפעלה בـ Windows
-├── 🏃 run-server.sh           ← להפעלה בـ Mac/Linux
-└── 📝 requirements.txt        ← תלויות (אם צריך)
-```
+## 👤 Author
 
----
-
-## 💻 דרישות מערכת
-
-- **דפדפן:** Chrome, Firefox, Edge, Safari (כל דפדפן מודרני)
-- **JavaScript:** חייב להיות מופעל
-- **זיכרון:** ~500KB (localStorage)
-- **אינטרנט:** ❌ אין צורך
-- **Python:** ❌ אין צורך (אלא אם משתמש בשרת)
-
----
-
-## 🎓 צעדים ראשונים
-
-### 1️⃣ **הוסף שאלות מנחה**
-```
-לחץ על: 📚 הוסף שאלות מנחה
-→ 10 שאלות מיד בקטגוריית פרטים אישיים
-```
-
-### 2️⃣ **ערוך קטגוריות**
-```
-לחץ על: 🏷️ ניהול קטגוריות
-→ הוסף קטגוריה ראשית או תת-קטגוריה
-→ בחר קטגוריה הורה (לתת-קטגוריות)
-→ בחר צבע
-→ שמור
-```
-
-### 3️⃣ **הוסף שאלה**
-```
-טפס בצד שמאל:
-1. מלא "טקסט השאלה"
-2. בחר "קטגוריה"
-3. בחר "סוג תשובה"
-4. בחר "רמת חשיבות"
-5. לחץ "💾 הוסף שאלה"
-```
-
-### 4️⃣ **שמור לקובץ**
-```
-לחץ על: 📥 ייצוא JSON
-→ קובץ יתחזר כ: questions_2026-06-17.json
-```
-
-### 5️⃣ **טעין מקובץ**
-```
-לחץ על: 📤 ייבוא JSON
-→ בחר קובץ JSON שלך
-→ כל הנתונים יטענו
-```
-
----
-
-## ⚙️ תכונות עיקריות
-
-### 📚 ניהול שאלות
-- ✅ הוספה
-- ✅ עריכה (כל פרט)
-- ✅ מחיקה
-- ✅ דירוג חשיבות (⭐ 1-10)
-- ✅ מספור אוטומטי
-
-### 🏷️ ניהול קטגוריות
-- ✅ קטגוריות ראשיות
-- ✅ **תת-קטגוריות** עם הורה
-- ✅ בחירת צבע (5 אפשרויות)
-- ✅ מחיקה
-- ✅ תצוגה היררכית
-
-### 📝 סוגי תשובות (6 סוגים)
-- ✅ **מלל קצר** - עם אורך מקסימלי
-- ✅ **מלל** - טקסט ארוך
-- ✅ **רב ברירה** - אפשרויות מרובות
-- ✅ **מספר** - עם MIN/MAX
-- ✅ **תאריך** - גרגוריאני או עברי
-- ✅ **טלפון** - 3 פורמטים שונים
-
-### 💾 שמירה נתונים
-- ✅ **localStorage** - אוטומטי, תמיד זמין
-- ✅ **ייצוא JSON** - קובץ backup
-- ✅ **ייבוא JSON** - טעינה מחדש
-
----
-
-## 🔍 בעיות נפוצות
-
-### ❌ "אין שאלות / קטגוריות"
-**פתרון:**
-1. בדוק F12 → Application → localStorage → questionsData
-2. אם ריק → לחץ "הוסף שאלות מנחה"
-3. אם זה לא עוזר → בדוק Console לשגיאות
-
-### ❌ "לא מצליח לשמור"
-**פתרון:**
-1. בדוק אם localStorage מופעל בדפדפן
-2. נסה ייצוא JSON כדי לשמור backup
-3. רענן את הדף (F5)
-
-### ❌ "שגיאה בייבוא JSON"
-**פתרון:**
-1. וודא שהקובץ הוא JSON תקין
-2. אם הייצאת קודם - צריך לעבוד
-3. כפול-בדיקה: פתח את ה-JSON במחשבון טקסט
-
-### ❌ "השרת לא יוצא מהנמל 8000"
-**פתרון:**
-1. אולי תוכנה אחרת תופסת את היציאה
-2. בחר יציאה אחרת: `python -m http.server 9000`
-3. גש ל: `http://localhost:9000`
-
----
-
-## 🎯 טיפים טובים
-
-### 💡 Backup יומי
-```
-1. בדוק כל יום: לחץ "ייצוא JSON"
-2. שמור את הקובץ בתיקייה בטוחה
-3. בחזרה הביתה: לחץ "ייבוא JSON"
-```
-
-### 💡 שתף קבצים
-```
-קבצי JSON קל להעברה:
-- שלח בודיחה
-- העברה בזיכרון חמקה
-- אחסון ענן (Google Drive, etc.)
-```
-
-### 💡 קטגוריות היררכיות
-```
-יצור מבנה:
-- פרטים אישיים (ראשית)
-  ├── שם (תת)
-  ├── תאריך לידה (תת)
-  └── מקום מגורים (תת)
-```
-
-### 💡 שאלת המשך
-```
-יצור זרימה:
-- שאלה 1: "האם נשוי?"
-- שאלה 2 (משך): "מה שם בן/בת הזוג?"
-```
-
----
-
-## 📞 עדכונים ופרטים
-
-### גרסה 5.1 (סופית)
-- ✅ קטגוריות עם היררכיה
-- ✅ בחירה משודרגת (ראשית VS תת)
-- ✅ 6 סוגי תשובות
-- ✅ דירוג כפול
-- ✅ localStorage + JSON
-- ✅ עברית מלאה RTL
-
-### דרישות טכניות
-- **HTML5** - עיצוב מודרני
-- **CSS3** - Responsive design
-- **Vanilla JavaScript** - אין תלויות
-- **localStorage API** - שמירה לוקלית
-
----
-
-## ✅ רשימת בדיקה
-
-לפני השימוש, וודא:
-- [ ] פתחת את `index.html`
-- [ ] דפדפן מודרני (Chrome, Firefox וכו')
-- [ ] JavaScript מופעל
-- [ ] localStorage מופעל
-- [ ] הוספת שאלות מנחה בעבודה
-
----
-
-## 🎓 מדריך שימוש מלא
-
-לקבלת מדריך מפורט של כל התכונות:
-**פתח את: `SUMMARY_FINAL.md`**
-
----
-
-## 📧 עזרה נוספת
-
-1. **בדוק Console:** F12 → Console (חיפוש שגיאות)
-2. **בדוק localStorage:** F12 → Application → localStorage
-3. **קרא את SUMMARY_FINAL.md** - סיכום מקיף
-
----
-
-**🎉 מוכן להשתמש!**
-
-```
-שלב 1: פתח את index.html
-שלב 2: לחץ "הוסף שאלות מנחה"
-שלב 3: התחל להוסיף שאלות שלך
-שלב 4: לחץ "ייצוא JSON" כדי לשמור
-```
-
-**בהצלחה! 🚀**
+Created for Hebrew education automation
