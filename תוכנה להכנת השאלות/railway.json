@@ -4,6 +4,6 @@
     "builder": "heroku.buildpacks"
   },
   "deploy": {
-    "startCommand": "gunicorn --bind 0.0.0.0:$PORT server:app"
+    "startCommand": "gunicorn --workers 2 --bind 0.0.0.0:$PORT server:app"
   }
 }
