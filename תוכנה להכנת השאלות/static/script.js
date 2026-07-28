@@ -1,5 +1,7 @@
 class QuizApp {
     constructor() {
+        this.email = null;
+        this.studentName = null;
         this.currentDate = null;
         this.questions = [];
         this.userAnswers = [];
@@ -9,14 +11,117 @@ class QuizApp {
 
     async init() {
         this.setupEventListeners();
-        this.loadDates();
+        // Focus on email input
+        setTimeout(() => document.getElementById('emailInput')?.focus(), 100);
     }
 
     setupEventListeners() {
         const self = this;
-        document.querySelector('.btn-back-1').addEventListener('click', () => self.backToDateSelection());
-        document.querySelector('.btn-back-2').addEventListener('click', () => self.backToDateSelection());
+        // Email input - allow Enter key
+        const emailInput = document.getElementById('emailInput');
+        if (emailInput) {
+            emailInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') {
+                    self.checkEmail();
+                }
+            });
+        }
+        // Back buttons
+        document.querySelector('.btn-back-1')?.addEventListener('click', () => self.backToDateSelection());
+        document.querySelector('.btn-back-2')?.addEventListener('click', () => self.backToDateSelection());
     }
+
+    // ==================== EMAIL & REGISTRATION ====================
+
+    async checkEmail() {
+        const emailInput = document.getElementById('emailInput');
+        const email = emailInput.value.trim().toLowerCase();
+
+        if (!email || !email.includes('@')) {
+            alert('אנא הכנס כתובת מייל תקינה');
+            return;
+        }
+
+        this.email = email;
+
+        try {
+            const response = await fetch('/api/student/check', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await response.json();
+
+            if (data.exists) {
+                // Existing user - show confirmation
+                this.showConfirmation(data.name);
+            } else {
+                // New user - show registration
+                this.showRegistration();
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            alert('שגיאה בבדיקת המייל');
+        }
+    }
+
+    showConfirmation(name) {
+        this.studentName = name;
+        document.getElementById('confirmationMessage').textContent = `האם אתה ${name}?`;
+        this.switchScreen('confirmationScreen');
+    }
+
+    confirmYes() {
+        // Existing user confirmed - go to date selection
+        this.loadDates();
+        this.switchScreen('dateSelectionScreen');
+    }
+
+    confirmNo() {
+        // Go back to email entry
+        document.getElementById('emailInput').value = '';
+        this.switchScreen('emailScreen');
+        document.getElementById('emailInput').focus();
+    }
+
+    showRegistration() {
+        this.switchScreen('registrationScreen');
+    }
+
+    async submitRegistration(e) {
+        e.preventDefault();
+        const firstName = document.getElementById('firstName').value;
+        const lastName = document.getElementById('lastName').value;
+        const city = document.getElementById('city').value;
+        const phone = document.getElementById('phone').value;
+
+        try {
+            const response = await fetch('/api/student/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    email: this.email,
+                    first_name: firstName,
+                    last_name: lastName,
+                    city,
+                    phone
+                })
+            });
+
+            if (response.ok) {
+                this.studentName = `${firstName} ${lastName}`;
+                this.loadDates();
+                this.switchScreen('dateSelectionScreen');
+            } else {
+                alert('שגיאה בהרשמה');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            alert('שגיאה בהרשמה');
+        }
+    }
+
+    // ==================== DATE & QUIZ ====================
 
     async loadDates() {
         try {
@@ -48,7 +153,6 @@ class QuizApp {
             </button>
         `).join('');
 
-        // Add event listeners
         const self = this;
         dates.forEach((date, idx) => {
             const btn = container.querySelector(`[data-date="${idx}"]`);
@@ -105,8 +209,6 @@ class QuizApp {
         `).join('');
 
         this.switchScreen('quizScreen');
-
-        // Add form submit handler
         document.getElementById('quizForm').onsubmit = (e) => this.submitQuiz(e);
     }
 
@@ -117,7 +219,6 @@ class QuizApp {
     async submitQuiz(e) {
         e.preventDefault();
 
-        // Validate all answers are selected
         if (this.userAnswers.some(answer => answer === null)) {
             alert('אנא בחר תשובה לכל השאלות');
             return;
@@ -126,12 +227,12 @@ class QuizApp {
         try {
             const response = await fetch('/api/submit', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    email: this.email,
                     date: this.currentDate,
-                    answers: this.userAnswers
+                    answers: this.userAnswers,
+                    send_pdf: document.getElementById('pdfCheckbox')?.checked || false
                 })
             });
 
@@ -151,10 +252,8 @@ class QuizApp {
     }
 
     renderResults() {
-        // Display score
         document.getElementById('finalScore').textContent = this.results.score;
 
-        // Display detailed results
         const container = document.getElementById('detailedResults');
         container.innerHTML = this.results.results.map((result, index) => {
             const isCorrect = result.is_correct;
@@ -184,6 +283,15 @@ class QuizApp {
         }).join('');
 
         this.switchScreen('resultsScreen');
+    }
+
+    finishQuiz() {
+        this.currentDate = null;
+        this.questions = [];
+        this.userAnswers = [];
+        this.results = null;
+        this.switchScreen('dateSelectionScreen');
+        this.loadDates();
     }
 
     backToDateSelection() {

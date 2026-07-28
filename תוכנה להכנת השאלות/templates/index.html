@@ -14,8 +14,59 @@
         </header>
 
         <main>
+            <!-- Email Screen -->
+            <div id="emailScreen" class="screen active">
+                <div class="email-entry">
+                    <h2>בואו נתחילו</h2>
+                    <p>הכנס את כתובת המייל שלך:</p>
+                    <input
+                        type="email"
+                        id="emailInput"
+                        placeholder="your@email.com"
+                        class="email-input"
+                    />
+                    <button class="btn-submit" onclick="app.checkEmail()">המשך</button>
+                </div>
+            </div>
+
+            <!-- Confirmation Screen (for existing users) -->
+            <div id="confirmationScreen" class="screen">
+                <div class="confirmation-box">
+                    <h2>אישור זהות</h2>
+                    <p id="confirmationMessage"></p>
+                    <button class="btn-submit" onclick="app.confirmYes()">✅ כן, זה אני</button>
+                    <button class="btn-secondary" onclick="app.confirmNo()">❌ לא, חשבון שונה</button>
+                </div>
+            </div>
+
+            <!-- Registration Screen (for new users) -->
+            <div id="registrationScreen" class="screen">
+                <div class="registration-form">
+                    <h2>אנא מלא את הפרטים שלך</h2>
+                    <form id="regForm" onsubmit="app.submitRegistration(event)">
+                        <div class="form-group">
+                            <label>שם פרטי:</label>
+                            <input type="text" id="firstName" required />
+                        </div>
+                        <div class="form-group">
+                            <label>שם משפחה:</label>
+                            <input type="text" id="lastName" required />
+                        </div>
+                        <div class="form-group">
+                            <label>עיר מגורים:</label>
+                            <input type="text" id="city" required />
+                        </div>
+                        <div class="form-group">
+                            <label>מספר טלפון:</label>
+                            <input type="tel" id="phone" required />
+                        </div>
+                        <button type="submit" class="btn-submit">המשך לבחירת תאריך</button>
+                    </form>
+                </div>
+            </div>
+
             <!-- Date Selection Screen -->
-            <div id="dateSelectionScreen" class="screen active">
+            <div id="dateSelectionScreen" class="screen">
                 <div class="date-selector">
                     <h2>בחר תאריך:</h2>
                     <div id="dateList" class="date-list">
@@ -50,7 +101,16 @@
                         </div>
                     </div>
 
+                    <div class="pdf-options">
+                        <label>
+                            <input type="checkbox" id="pdfCheckbox" />
+                            שלח לי העתק של התשובות בPDF
+                        </label>
+                    </div>
+
                     <div id="detailedResults" class="detailed-results"></div>
+
+                    <button class="btn-submit" onclick="app.finishQuiz()">סיום וחזרה לתפריט</button>
                 </div>
             </div>
         </main>
