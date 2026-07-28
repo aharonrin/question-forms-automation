@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>טופסי שאלות - בדיקה חכמה</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🧠 בדיקה חכמה יומית</h1>
+            <p class="subtitle">בחר תאריך וענה על השאלות</p>
+        </header>
+
+        <main>
+            <!-- Date Selection Screen -->
+            <div id="dateSelectionScreen" class="screen active">
+                <div class="date-selector">
+                    <h2>בחר תאריך:</h2>
+                    <div id="dateList" class="date-list">
+                        <div class="loading">⏳ טוען תאריכים...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quiz Screen -->
+            <div id="quizScreen" class="screen">
+                <div class="quiz-header">
+                    <button type="button" class="btn-back btn-back-1">← חזור</button>
+                    <h2 id="selectedDate" class="date-display"></h2>
+                </div>
+
+                <form id="quizForm" class="quiz-form">
+                    <div id="questionsContainer" class="questions-container"></div>
+                    <button type="submit" class="btn-submit">שלח תשובות</button>
+                </form>
+            </div>
+
+            <!-- Results Screen -->
+            <div id="resultsScreen" class="screen">
+                <div class="results-container">
+                    <button type="button" class="btn-back btn-back-2">← חזור</button>
+
+                    <div class="score-card">
+                        <h2>הציון שלך</h2>
+                        <div class="score-circle">
+                            <span id="finalScore" class="score-value">0</span>
+                            <span class="score-unit">%</span>
+                        </div>
+                    </div>
+
+                    <div id="detailedResults" class="detailed-results"></div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
