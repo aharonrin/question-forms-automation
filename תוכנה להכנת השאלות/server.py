@@ -735,6 +735,74 @@ def get_admin_quizzes():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/admin/available-dates')
+def get_available_dates():
+    """Get available dates for quiz creation"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        data = get_sheets_data()
+        by_date = group_questions_by_date(data)
+        dates = list(by_date.keys())
+
+        # Get already created quizzes
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT date_hebrew FROM quizzes')
+        created_dates = [row[0] for row in c.fetchall()]
+        conn.close()
+
+        return jsonify({
+            'all_dates': dates,
+            'created_dates': created_dates,
+            'available_dates': [d for d in dates if d not in created_dates]
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/admin/create-quiz-auto', methods=['POST'])
+def create_quiz_auto():
+    """Create quiz automatically from Google Sheets"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        data = request.json
+        date = data.get('date')
+
+        if not date:
+            return jsonify({'error': 'Date is required'}), 400
+
+        # Check if quiz already exists
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT quiz_id FROM quizzes WHERE date_hebrew = ?', (date,))
+        existing = c.fetchone()
+
+        if existing:
+            conn.close()
+            return jsonify({'error': 'Quiz already exists for this date'}), 400
+
+        # Create new quiz
+        quiz_id = str(uuid.uuid4())[:12]
+        c.execute('''
+            INSERT INTO quizzes (quiz_id, date_hebrew, created_by)
+            VALUES (?, ?, ?)
+        ''', (quiz_id, date, 'admin'))
+        conn.commit()
+        conn.close()
+
+        return jsonify({
+            'success': True,
+            'quiz_id': quiz_id,
+            'date': date,
+            'url': f"/quiz/{quiz_id}",
+            'full_url': request.host_url.rstrip('/') + f"/quiz/{quiz_id}"
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/api/quiz/<quiz_id>/submit', methods=['POST'])
 def submit_quiz_direct(quiz_id):
     """Submit answers from direct quiz link"""

@@ -410,10 +410,14 @@
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
             document.querySelectorAll('.tab-button').forEach(el => el.classList.remove('active'));
             document.getElementById(tabName).classList.add('active');
-            event.target.classList.add('active');
+            if (event && event.target) {
+                event.target.classList.add('active');
+            }
 
             if (tabName === 'quizzes') {
                 loadQuizzes();
+            } else if (tabName === 'create') {
+                loadAvailableDates();
             }
         }
 
@@ -460,6 +464,72 @@
         function switchCreateMode(mode) {
             document.getElementById('manualMode').style.display = mode === 'manual' ? 'block' : 'none';
             document.getElementById('autoMode').style.display = mode === 'auto' ? 'block' : 'none';
+            if (mode === 'auto') {
+                loadAvailableDates();
+            }
+        }
+
+        // Load available dates for quiz creation
+        async function loadAvailableDates() {
+            try {
+                const response = await fetch('/api/admin/available-dates');
+                const data = await response.json();
+
+                if (data.error) {
+                    document.getElementById('datesList').innerHTML = '<p style="color: #ef4444;">שגיאה בטעינה</p>';
+                    return;
+                }
+
+                if (data.available_dates.length === 0) {
+                    document.getElementById('datesList').innerHTML = `
+                        <p style="color: #6b7280; text-align: center;">כל התאריכים כבר יש להם טופסים! 🎉</p>
+                        <p style="color: #6b7280; font-size: 0.9em;">התאריכים הקיימים: ${data.created_dates.join(', ')}</p>
+                    `;
+                    return;
+                }
+
+                document.getElementById('datesList').innerHTML = `
+                    <div style="display: grid; gap: 10px;">
+                        ${data.available_dates.map((date, idx) => `
+                            <div style="background: #f9fafb; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+                                <span style="font-size: 0.95em; color: #1f2937;">${date}</span>
+                                <button class="btn-small primary" onclick="createQuizAuto('${date}')">יצור</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            } catch (error) {
+                console.error('Error:', error);
+                document.getElementById('datesList').innerHTML = '<p style="color: #ef4444;">שגיאה בטעינה</p>';
+            }
+        }
+
+        // Create quiz automatically
+        async function createQuizAuto(date) {
+            try {
+                const response = await fetch('/api/admin/create-quiz-auto', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ date: date })
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('שגיאה: ' + data.error);
+                    return;
+                }
+
+                alert(`✅ הטופס נוצר בהצלחה!\n\nתאריך: ${data.date}\n\n🔗 לינק:\n${data.full_url}\n\nהלינק הועתק ללוח העריכה`);
+                navigator.clipboard.writeText(data.full_url);
+
+                // Refresh lists
+                loadAvailableDates();
+                loadQuizzes();
+            } catch (error) {
+                console.error('Error:', error);
+                alert('שגיאה ביצירת הטופס');
+            }
         }
 
         // Copy link to clipboard
