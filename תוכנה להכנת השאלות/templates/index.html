@@ -136,5 +136,43 @@
     </div>
 
     <script src="{{ url_for('static', filename='script.js') }}"></script>
+    <script>
+        // Override renderDateList to include create quiz buttons
+        const originalRenderDateList = app.renderDateList;
+        app.renderDateList = function(dates) {
+            const container = document.getElementById('dateList');
+            if (dates.length === 0) {
+                container.innerHTML = '<div class="loading">לא נמצאו תאריכים</div>';
+                return;
+            }
+
+            container.innerHTML = dates.map((date, idx) => `
+                <div class="date-card">
+                    <button type="button" class="date-btn" data-date="${idx}">
+                        ${date}
+                    </button>
+                    <button type="button" class="btn-create-quiz" data-date="${idx}" title="יצור לינק לטופס זה">
+                        🔗 יצור לינק
+                    </button>
+                </div>
+            `).join('');
+
+            const self = this;
+            dates.forEach((date, idx) => {
+                const btn = container.querySelector(`[data-date="${idx}"]`);
+                if (btn) {
+                    btn.addEventListener('click', () => self.selectDate(date));
+                }
+
+                const createBtn = container.querySelector(`.btn-create-quiz[data-date="${idx}"]`);
+                if (createBtn) {
+                    createBtn.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        self.createQuizLink(date);
+                    });
+                }
+            });
+        };
+    </script>
 </body>
 </html>
