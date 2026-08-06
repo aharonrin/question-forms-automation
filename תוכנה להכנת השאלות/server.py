@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 from datetime import datetime
-from flask import Flask, render_template, request, jsonify, send_file
+from flask import Flask, render_template, request, jsonify, send_file, session, redirect, url_for
 from flask_cors import CORS
 from io import BytesIO
 from reportlab.lib.pagesizes import letter, A4
@@ -29,6 +29,10 @@ except ImportError:
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 CORS(app)
+app.secret_key = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
+
+# Admin credentials
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'admin123')
 
 # Database setup
 DB_PATH = 'quiz_data.db'
@@ -664,6 +668,70 @@ def get_quiz_questions(quiz_id):
             'date': date_hebrew,
             'questions': client_questions
         })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# ==================== ADMIN ROUTES ====================
+
+@app.route('/admin/login', methods=['GET', 'POST'])
+def admin_login():
+    """Admin login page"""
+    if request.method == 'POST':
+        data = request.json if request.is_json else request.form
+        password = data.get('password', '')
+
+        if password == ADMIN_PASSWORD:
+            session['admin_logged_in'] = True
+            return jsonify({'success': True}) if request.is_json else redirect(url_for('admin_dashboard'))
+        else:
+            msg = 'סיסמא שגויה'
+            if request.is_json:
+                return jsonify({'error': msg}), 401
+            return render_template('admin_login.html', error=msg)
+
+    return render_template('admin_login.html')
+
+@app.route('/admin/dashboard')
+def admin_dashboard():
+    """Admin dashboard"""
+    if not session.get('admin_logged_in'):
+        return redirect(url_for('admin_login'))
+    return render_template('admin_dashboard.html')
+
+@app.route('/admin/logout')
+def admin_logout():
+    """Admin logout"""
+    session.clear()
+    return redirect(url_for('admin_login'))
+
+@app.route('/api/admin/quizzes')
+def get_admin_quizzes():
+    """Get all quizzes for admin"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            SELECT id, quiz_id, date_hebrew, created_by, created_at FROM quizzes
+            ORDER BY created_at DESC
+        ''')
+        rows = c.fetchall()
+        conn.close()
+
+        quizzes = []
+        for row in rows:
+            quizzes.append({
+                'id': row[0],
+                'quiz_id': row[1],
+                'date': row[2],
+                'created_by': row[3],
+                'created_at': row[4],
+                'url': f"/quiz/{row[1]}"
+            })
+
+        return jsonify({'quizzes': quizzes})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
