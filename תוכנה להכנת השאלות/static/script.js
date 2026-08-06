@@ -29,6 +29,19 @@ class QuizApp {
         // Back buttons
         document.querySelector('.btn-back-1')?.addEventListener('click', () => self.backToDateSelection());
         document.querySelector('.btn-back-2')?.addEventListener('click', () => self.backToDateSelection());
+
+        // Back buttons in my quizzes and date selection screens
+        const backButtons = document.querySelectorAll('.screen .btn-back');
+        backButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (document.getElementById('quizzesScreen').classList.contains('active')) {
+                    self.backToDateSelection();
+                } else if (document.getElementById('dateSelectionScreen').classList.contains('active')) {
+                    self.switchScreen('emailScreen');
+                    document.getElementById('emailInput').value = '';
+                }
+            });
+        });
     }
 
     // ==================== EMAIL & REGISTRATION ====================
@@ -73,6 +86,7 @@ class QuizApp {
 
     confirmYes() {
         // Existing user confirmed - go to date selection
+        document.getElementById('headerButtons').style.display = 'flex';
         this.loadDates();
         this.switchScreen('dateSelectionScreen');
     }
@@ -110,6 +124,7 @@ class QuizApp {
 
             if (response.ok) {
                 this.studentName = `${firstName} ${lastName}`;
+                document.getElementById('headerButtons').style.display = 'flex';
                 this.loadDates();
                 this.switchScreen('dateSelectionScreen');
             } else {
@@ -148,9 +163,14 @@ class QuizApp {
         }
 
         container.innerHTML = dates.map((date, idx) => `
-            <button type="button" class="date-btn" data-date="${idx}">
-                ${date}
-            </button>
+            <div class="date-card">
+                <button type="button" class="date-btn" data-date="${idx}">
+                    ${date}
+                </button>
+                <button type="button" class="btn-create-quiz" data-date="${idx}" title="יצור לינק לטופס זה">
+                    🔗 יצור לינק
+                </button>
+            </div>
         `).join('');
 
         const self = this;
@@ -158,6 +178,14 @@ class QuizApp {
             const btn = container.querySelector(`[data-date="${idx}"]`);
             if (btn) {
                 btn.addEventListener('click', () => self.selectDate(date));
+            }
+
+            const createBtn = container.querySelector(`.btn-create-quiz[data-date="${idx}"]`);
+            if (createBtn) {
+                createBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    self.createQuizLink(date);
+                });
             }
         });
     }
@@ -301,6 +329,92 @@ class QuizApp {
         this.results = null;
         this.switchScreen('dateSelectionScreen');
         this.loadDates();
+    }
+
+    // ==================== MY QUIZZES ====================
+
+    showMyQuizzes() {
+        this.switchScreen('quizzesScreen');
+        this.loadMyQuizzes();
+    }
+
+    async loadMyQuizzes() {
+        try {
+            const response = await fetch(`/api/quizzes?email=${encodeURIComponent(this.email)}`);
+            const data = await response.json();
+
+            if (data.error) {
+                this.showError(data.error);
+                return;
+            }
+
+            this.renderQuizzesList(data.quizzes);
+        } catch (error) {
+            console.error('Error loading quizzes:', error);
+            this.showError('שגיאה בטעינת הטופסים');
+        }
+    }
+
+    renderQuizzesList(quizzes) {
+        const container = document.getElementById('quizzesList');
+        if (quizzes.length === 0) {
+            container.innerHTML = '<div class="loading">עדיין לא יצרת טופסים</div>';
+            return;
+        }
+
+        container.innerHTML = quizzes.map(quiz => `
+            <div class="quiz-card">
+                <div class="quiz-info">
+                    <h3>${quiz.date}</h3>
+                    <p class="quiz-created">נוצר: ${new Date(quiz.created_at).toLocaleString('he-IL')}</p>
+                </div>
+                <div class="quiz-actions">
+                    <button class="btn-copy" onclick="app.copyToClipboard('${window.location.origin}${quiz.url}')">
+                        📋 העתק לינק
+                    </button>
+                    <span class="quiz-link-preview">${window.location.origin}${quiz.url}</span>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    async createQuizLink(date) {
+        try {
+            const response = await fetch('/api/create-quiz', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    date: date,
+                    email: this.email
+                })
+            });
+            const data = await response.json();
+
+            if (data.error) {
+                this.showError(data.error);
+                return;
+            }
+
+            const fullUrl = data.full_url;
+            alert(`הלינק נוצר בהצלחה!\n\n${fullUrl}\n\nהלינק הועתק ללוח העריכה`);
+            this.copyToClipboard(fullUrl);
+
+            // Refresh quizzes list if visible
+            if (document.getElementById('quizzesScreen').classList.contains('active')) {
+                this.loadMyQuizzes();
+            }
+        } catch (error) {
+            console.error('Error creating quiz:', error);
+            this.showError('שגיאה ביצירת הלינק');
+        }
+    }
+
+    copyToClipboard(text) {
+        navigator.clipboard.writeText(text).then(() => {
+            // Silently copy
+        }).catch(err => {
+            console.error('Failed to copy:', err);
+        });
     }
 
     switchScreen(screenId) {

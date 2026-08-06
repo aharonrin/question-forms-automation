@@ -9,7 +9,12 @@
 <body>
     <div class="container">
         <header>
-            <h1>🧠 בדיקה חכמה יומית</h1>
+            <div class="header-top">
+                <h1>🧠 בדיקה חכמה יומית</h1>
+                <div class="header-buttons" id="headerButtons" style="display: none;">
+                    <button class="btn-header" onclick="app.showMyQuizzes()">📋 טופסים שלי</button>
+                </div>
+            </div>
             <p class="subtitle">בחר תאריך וענה על השאלות</p>
         </header>
 
@@ -65,9 +70,21 @@
                 </div>
             </div>
 
+            <!-- My Quizzes Screen -->
+            <div id="quizzesScreen" class="screen">
+                <div class="quizzes-container">
+                    <button type="button" class="btn-back">← חזור</button>
+                    <h2>הטופסים שלי</h2>
+                    <div id="quizzesList" class="quizzes-list">
+                        <div class="loading">⏳ טוען טופסים...</div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Date Selection Screen -->
             <div id="dateSelectionScreen" class="screen">
                 <div class="date-selector">
+                    <button type="button" class="btn-back">← חזור</button>
                     <h2>בחר תאריך:</h2>
                     <div id="dateList" class="date-list">
                         <div class="loading">⏳ טוען תאריכים...</div>
@@ -78,8 +95,10 @@
             <!-- Quiz Screen -->
             <div id="quizScreen" class="screen">
                 <div class="quiz-header">
-                    <button type="button" class="btn-back btn-back-1">← חזור</button>
-                    <h2 id="selectedDate" class="date-display"></h2>
+                    <div class="quiz-header-controls">
+                        <button type="button" class="btn-back btn-back-1">← חזור לתפריט</button>
+                        <h2 id="selectedDate" class="date-display"></h2>
+                    </div>
                 </div>
 
                 <form id="quizForm" class="quiz-form">

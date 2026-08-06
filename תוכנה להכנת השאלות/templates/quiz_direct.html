@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>טופס בדיקה</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🧠 בדיקה חכמה יומית</h1>
+        </header>
+
+        <main>
+            <!-- Email Screen -->
+            <div id="emailScreen" class="screen active">
+                <div class="email-entry">
+                    <h2>בואו נתחילו</h2>
+                    <p>הכנס את כתובת המייל שלך:</p>
+                    <input
+                        type="email"
+                        id="emailInput"
+                        placeholder="your@email.com"
+                        class="email-input"
+                    />
+                    <button class="btn-submit" onclick="quizApp.checkEmail()">המשך</button>
+                </div>
+            </div>
+
+            <!-- Confirmation Screen -->
+            <div id="confirmationScreen" class="screen">
+                <div class="confirmation-box">
+                    <h2>אישור זהות</h2>
+                    <p id="confirmationMessage"></p>
+                    <button class="btn-submit" onclick="quizApp.confirmYes()">✅ כן, זה אני</button>
+                    <button class="btn-secondary" onclick="quizApp.confirmNo()">❌ לא, חשבון שונה</button>
+                </div>
+            </div>
+
+            <!-- Registration Screen -->
+            <div id="registrationScreen" class="screen">
+                <div class="registration-form">
+                    <h2>אנא מלא את הפרטים שלך</h2>
+                    <form id="regForm" onsubmit="quizApp.submitRegistration(event)">
+                        <div class="form-group">
+                            <label>שם פרטי:</label>
+                            <input type="text" id="firstName" required />
+                        </div>
+                        <div class="form-group">
+                            <label>שם משפחה:</label>
+                            <input type="text" id="lastName" required />
+                        </div>
+                        <div class="form-group">
+                            <label>עיר מגורים:</label>
+                            <input type="text" id="city" required />
+                        </div>
+                        <div class="form-group">
+                            <label>מספר טלפון:</label>
+                            <input type="tel" id="phone" required />
+                        </div>
+                        <button type="submit" class="btn-submit">המשך לטופס</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Quiz Screen -->
+            <div id="quizScreen" class="screen">
+                <div class="quiz-header">
+                    <button type="button" class="btn-back" onclick="quizApp.backToHome()">← חזור לתפריט</button>
+                    <h2 id="selectedDate" class="date-display"></h2>
+                </div>
+
+                <form id="quizForm" class="quiz-form">
+                    <div id="questionsContainer" class="questions-container"></div>
+                    <button type="submit" class="btn-submit">שלח תשובות</button>
+                </form>
+            </div>
+
+            <!-- Results Screen -->
+            <div id="resultsScreen" class="screen">
+                <div class="results-container">
+                    <button type="button" class="btn-back" onclick="quizApp.backToHome()">← חזור לתפריט</button>
+
+                    <div class="score-card">
+                        <h2>הציון שלך</h2>
+                        <div class="score-circle">
+                            <span id="finalScore" class="score-value">0</span>
+                            <span class="score-unit">%</span>
+                        </div>
+                    </div>
+
+                    <div id="detailedResults" class="detailed-results"></div>
+
+                    <button class="btn-submit" onclick="quizApp.finishQuiz()">סיום וחזרה לתפריט</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // Direct Quiz App
+        class DirectQuizApp {
+            constructor() {
+                this.email = null;
+                this.studentName = null;
+                this.quizId = '{{ quiz_id }}';
+                this.dateHebrew = '{{ date_hebrew }}';
+                this.questions = [];
+                this.userAnswers = [];
+                this.results = null;
+                this.init();
+            }
+
+            async init() {
+                this.setupEventListeners();
+                setTimeout(() => document.getElementById('emailInput')?.focus(), 100);
+            }
+
+            setupEventListeners() {
+                const emailInput = document.getElementById('emailInput');
+                if (emailInput) {
+                    emailInput.addEventListener('keypress', (e) => {
+                        if (e.key === 'Enter') {
+                            this.checkEmail();
+                        }
+                    });
+                }
+            }
+
+            async checkEmail() {
+                const emailInput = document.getElementById('emailInput');
+                const email = emailInput.value.trim().toLowerCase();
+
+                if (!email || !email.includes('@')) {
+                    alert('אנא הכנס כתובת מייל תקינה');
+                    return;
+                }
+
+                this.email = email;
+
+                try {
+                    const response = await fetch(`/api/quiz/${this.quizId}/validate`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email })
+                    });
+                    const data = await response.json();
+
+                    if (data.exists) {
+                        this.showConfirmation(data.name);
+                    } else {
+                        this.showRegistration();
+                    }
+                } catch (error) {
+                    console.error('Error:', error);
+                    alert('שגיאה בבדיקת המייל');
+                }
+            }
+
+            showConfirmation(name) {
+                this.studentName = name;
+                document.getElementById('confirmationMessage').textContent = `האם אתה ${name}?`;
+                this.switchScreen('confirmationScreen');
+            }
+
+            confirmYes() {
+                this.loadQuestions();
+                this.switchScreen('quizScreen');
+            }
+
+            confirmNo() {
+                document.getElementById('emailInput').value = '';
+                this.switchScreen('emailScreen');
+                document.getElementById('emailInput').focus();
+            }
+
+            showRegistration() {
+                this.switchScreen('registrationScreen');
+            }
+
+            async submitRegistration(e) {
+                e.preventDefault();
+                const firstName = document.getElementById('firstName').value;
+                const lastName = document.getElementById('lastName').value;
+                const city = document.getElementById('city').value;
+                const phone = document.getElementById('phone').value;
+
+                try {
+                    const response = await fetch('/api/student/register', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            email: this.email,
+                            first_name: firstName,
+                            last_name: lastName,
+                            city,
+                            phone
+                        })
+                    });
+                    const data = await response.json();
+
+                    if (data.success) {
+                        this.studentName = `${firstName} ${lastName}`;
+                        this.loadQuestions();
+                        this.switchScreen('quizScreen');
+                    }
+                } catch (error) {
+                    console.error('Error:', error);
+                    alert('שגיאה בשמירת הפרטים');
+                }
+            }
+
+            async loadQuestions() {
+                try {
+                    const response = await fetch(`/api/quiz/${this.quizId}/questions`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email: this.email })
+                    });
+                    const data = await response.json();
+
+                    if (data.questions) {
+                        this.questions = data.questions;
+                        document.getElementById('selectedDate').textContent = data.date;
+                        this.renderQuestions();
+                    }
+                } catch (error) {
+                    console.error('Error:', error);
+                    alert('שגיאה בטעינת השאלות');
+                }
+            }
+
+            renderQuestions() {
+                const container = document.getElementById('questionsContainer');
+                container.innerHTML = '';
+
+                this.questions.forEach((q, index) => {
+                    const questionDiv = document.createElement('div');
+                    questionDiv.className = 'question-card';
+                    questionDiv.innerHTML = `
+                        <h3>שאלה ${index + 1}: ${q.question}</h3>
+                        ${q.description ? `<p class="question-description">${q.description}</p>` : ''}
+                        <div class="answers">
+                            ${q.answers.map((answer, answerIndex) => `
+                                <label class="answer-option">
+                                    <input type="radio" name="question_${index}" value="${answerIndex}" />
+                                    <span>${answer}</span>
+                                </label>
+                            `).join('')}
+                        </div>
+                    `;
+                    container.appendChild(questionDiv);
+                });
+
+                const form = document.getElementById('quizForm');
+                form.onsubmit = (e) => this.submitQuiz(e);
+            }
+
+            async submitQuiz(e) {
+                e.preventDefault();
+                const answers = [];
+                for (let i = 0; i < this.questions.length; i++) {
+                    const selected = document.querySelector(`input[name="question_${i}"]:checked`);
+                    if (selected) {
+                        answers.push(parseInt(selected.value));
+                    } else {
+                        answers.push(-1);
+                    }
+                }
+
+                try {
+                    const response = await fetch(`/api/quiz/${this.quizId}/submit`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            email: this.email,
+                            answers
+                        })
+                    });
+                    const data = await response.json();
+
+                    if (data.score !== undefined) {
+                        this.results = data.results;
+                        this.showResults(data.score);
+                    }
+                } catch (error) {
+                    console.error('Error:', error);
+                    alert('שגיאה בהגשת התשובות');
+                }
+            }
+
+            showResults(score) {
+                document.getElementById('finalScore').textContent = score;
+
+                const detailedDiv = document.getElementById('detailedResults');
+                detailedDiv.innerHTML = this.results.map((result, index) => `
+                    <div class="result-item ${result.is_correct ? 'correct' : 'incorrect'}">
+                        <h4>שאלה ${index + 1}: ${result.question}</h4>
+                        <p class="answer-text">
+                            <strong>התשובה שלך:</strong> ${result.answers[result.selected]}
+                        </p>
+                        ${!result.is_correct ? `
+                            <p class="correct-answer">
+                                <strong>התשובה הנכונה:</strong> ${result.answers[result.correct]}
+                            </p>
+                        ` : ''}
+                        <p class="status ${result.is_correct ? 'ok' : 'error'}">
+                            ${result.is_correct ? '✅ נכון!' : '❌ שגוי'}
+                        </p>
+                    </div>
+                `).join('');
+
+                this.switchScreen('resultsScreen');
+            }
+
+            backToHome() {
+                window.location.href = '/';
+            }
+
+            finishQuiz() {
+                window.location.href = '/';
+            }
+
+            switchScreen(screenId) {
+                document.querySelectorAll('.screen').forEach(screen => {
+                    screen.classList.remove('active');
+                });
+                document.getElementById(screenId)?.classList.add('active');
+            }
+        }
+
+        const quizApp = new DirectQuizApp();
+    </script>
+</body>
+</html>

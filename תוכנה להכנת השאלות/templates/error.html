@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>שגיאה</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <div style="text-align: center; padding: 40px; margin-top: 50px;">
+            <h1>❌ שגיאה</h1>
+            <p style="font-size: 18px; margin: 20px 0;">{{ message }}</p>
+            <a href="/" class="btn-submit" style="display: inline-block; text-decoration: none;">חזור לדף הבית</a>
+        </div>
+    </div>
+</body>
+</html>

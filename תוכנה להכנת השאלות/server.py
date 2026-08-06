@@ -4,6 +4,7 @@ import os
 import sys
 import json
 import sqlite3
+import uuid
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify, send_file
 from flask_cors import CORS
@@ -60,6 +61,18 @@ def init_db():
             pdf_sent BOOLEAN DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (email) REFERENCES students(email)
+        )
+    ''')
+
+    # Quizzes table (for shareable links)
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS quizzes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            quiz_id TEXT UNIQUE NOT NULL,
+            date_hebrew TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (created_by) REFERENCES students(email)
         )
     ''')
 
@@ -490,6 +503,248 @@ def generate_pdf(email, date, score, results):
 def static_files(filename):
     """Serve static files"""
     return app.send_static_file(filename)
+
+# ==================== DIRECT QUIZ LINKS ====================
+
+@app.route('/api/create-quiz', methods=['POST'])
+def create_quiz():
+    """Create a shareable quiz link for a specific date"""
+    try:
+        data = request.json
+        date = data.get('date')
+        email = data.get('email', '').lower()
+
+        # Check if quiz already exists for this date
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT quiz_id FROM quizzes WHERE date_hebrew = ?', (date,))
+        existing = c.fetchone()
+
+        if existing:
+            conn.close()
+            return jsonify({
+                'quiz_id': existing[0],
+                'message': 'Quiz already exists for this date'
+            })
+
+        # Create new quiz
+        quiz_id = str(uuid.uuid4())[:12]  # Short unique ID
+        c.execute('''
+            INSERT INTO quizzes (quiz_id, date_hebrew, created_by)
+            VALUES (?, ?, ?)
+        ''', (quiz_id, date, email))
+        conn.commit()
+        conn.close()
+
+        return jsonify({
+            'quiz_id': quiz_id,
+            'url': f"/quiz/{quiz_id}",
+            'full_url': request.host_url.rstrip('/') + f"/quiz/{quiz_id}"
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/quizzes')
+def get_user_quizzes():
+    """Get all quizzes created by user"""
+    try:
+        email = request.args.get('email', '').lower()
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            SELECT quiz_id, date_hebrew, created_at FROM quizzes
+            WHERE created_by = ?
+            ORDER BY created_at DESC
+        ''', (email,))
+        rows = c.fetchall()
+        conn.close()
+
+        quizzes = []
+        for row in rows:
+            quizzes.append({
+                'quiz_id': row[0],
+                'date': row[1],
+                'created_at': row[2],
+                'url': f"/quiz/{row[0]}"
+            })
+
+        return jsonify({'quizzes': quizzes})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/quiz/<quiz_id>')
+def quiz_direct(quiz_id):
+    """Direct quiz page - verify email first"""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT date_hebrew FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+        quiz = c.fetchone()
+        conn.close()
+
+        if not quiz:
+            return render_template('error.html', message='Quiz not found'), 404
+
+        date_hebrew = quiz[0]
+        return render_template('quiz_direct.html', quiz_id=quiz_id, date_hebrew=date_hebrew)
+    except Exception as e:
+        return render_template('error.html', message=str(e)), 500
+
+@app.route('/api/quiz/<quiz_id>/validate', methods=['POST'])
+def validate_quiz_email(quiz_id):
+    """Validate email for direct quiz link"""
+    try:
+        data = request.json
+        email = data.get('email', '').lower()
+
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT date_hebrew FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+        quiz = c.fetchone()
+
+        if not quiz:
+            conn.close()
+            return jsonify({'error': 'Quiz not found'}), 404
+
+        date_hebrew = quiz[0]
+
+        # Check if student exists
+        c.execute('SELECT first_name, last_name FROM students WHERE email = ?', (email,))
+        student = c.fetchone()
+        conn.close()
+
+        if student:
+            return jsonify({
+                'exists': True,
+                'name': f"{student[0]} {student[1]}",
+                'date': date_hebrew
+            })
+        else:
+            return jsonify({
+                'exists': False,
+                'date': date_hebrew
+            })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/quiz/<quiz_id>/questions', methods=['POST'])
+def get_quiz_questions(quiz_id):
+    """Get questions for direct quiz"""
+    try:
+        data = request.json
+        email = data.get('email', '').lower()
+
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT date_hebrew FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+        quiz = c.fetchone()
+        conn.close()
+
+        if not quiz:
+            return jsonify({'error': 'Quiz not found'}), 404
+
+        date_hebrew = quiz[0]
+        sheets_data = get_sheets_data()
+        by_date = group_questions_by_date(sheets_data)
+
+        if date_hebrew not in by_date:
+            return jsonify({'error': 'Questions not found for this date'}), 404
+
+        questions = by_date[date_hebrew]
+        client_questions = []
+        for q in questions:
+            client_q = {
+                'question': q['question'],
+                'answers': q['answers'],
+                'description': q.get('description', '')
+            }
+            client_questions.append(client_q)
+
+        return jsonify({
+            'date': date_hebrew,
+            'questions': client_questions
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/quiz/<quiz_id>/submit', methods=['POST'])
+def submit_quiz_direct(quiz_id):
+    """Submit answers from direct quiz link"""
+    try:
+        data = request.json
+        email = data.get('email', '').lower()
+        answers = data.get('answers')
+
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('SELECT date_hebrew FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+        quiz = c.fetchone()
+        conn.close()
+
+        if not quiz:
+            return jsonify({'error': 'Quiz not found'}), 404
+
+        date_hebrew = quiz[0]
+        sheets_data = get_sheets_data()
+        by_date = group_questions_by_date(sheets_data)
+
+        if date_hebrew not in by_date:
+            return jsonify({'error': 'Questions not found'}), 404
+
+        questions = by_date[date_hebrew]
+        results = []
+        score = 0
+
+        for i, q in enumerate(questions):
+            correct = q['correct'] - 1
+            selected = answers[i] if i < len(answers) else -1
+            is_correct = selected == correct
+            if is_correct:
+                score += 33
+            results.append({
+                'question': q['question'],
+                'description': q.get('description', ''),
+                'selected': selected,
+                'correct': correct,
+                'answers': q['answers'],
+                'is_correct': is_correct
+            })
+
+        final_score = min(100, int((score / 99) * 100)) if score < 99 else 100
+
+        # Save to database
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            INSERT INTO results (email, date_hebrew, score, answers)
+            VALUES (?, ?, ?, ?)
+        ''', (email, date_hebrew, final_score, json.dumps(results)))
+        conn.commit()
+
+        # Get student info for export
+        c.execute('SELECT first_name, last_name, city, phone FROM students WHERE email = ?', (email,))
+        student = c.fetchone()
+        conn.close()
+
+        # Export to Google Sheets (background task)
+        if USE_GOOGLE_SHEETS and student:
+            first_name, last_name, city, phone = student
+            try:
+                date_obj = datetime.now()
+                sheet_id = get_or_create_monthly_sheet(date_obj)
+                if sheet_id:
+                    sheet_name = date_hebrew
+                    row_data = [email, first_name, last_name, city, phone, final_score, date_hebrew]
+                    append_to_sheet(sheet_id, sheet_name, row_data)
+            except Exception as e:
+                print(f"Google Sheets export error: {e}")
+
+        return jsonify({
+            'score': final_score,
+            'results': results
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
