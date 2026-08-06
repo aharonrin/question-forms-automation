@@ -310,7 +310,24 @@
                 <!-- Manual Mode -->
                 <div id="manualMode" class="settings-form" style="margin-top: 30px; display: none;">
                     <h3>יצירה ידנית</h3>
-                    <p style="color: #6b7280;">תכונה זו תמומש בשלב הבא...</p>
+                    <form id="manualQuizForm" onsubmit="submitManualQuiz(event)">
+                        <div class="form-group">
+                            <label for="manualDate">תאריך עברי:</label>
+                            <input type="text" id="manualDate" name="date" placeholder="למשל: ו' שבת ואתחנן" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="manualDescription">תיאור הטופס:</label>
+                            <input type="text" id="manualDescription" name="description" placeholder="תיאור קצר של הטופס">
+                        </div>
+
+                        <h4 style="margin-top: 25px; margin-bottom: 15px;">שאלות (עד 3)</h4>
+                        <div id="questionsContainer"></div>
+
+                        <button type="button" class="btn-small" onclick="addQuestion()" style="width: auto; margin-bottom: 20px;">➕ הוסף שאלה</button>
+
+                        <button type="submit" class="btn-primary" style="width: 100%; margin-top: 20px;">🚀 יצור טופס</button>
+                    </form>
                 </div>
 
                 <!-- Auto Mode -->
@@ -541,6 +558,147 @@
         // Save settings
         function saveSettings() {
             alert('ההגדרות נשמרו בהצלחה!');
+        }
+
+        // Manual quiz creation
+        let questionCount = 0;
+
+        function addQuestion() {
+            if (questionCount >= 3) {
+                alert('ניתן להוסיף עד 3 שאלות בלבד');
+                return;
+            }
+
+            questionCount++;
+            const container = document.getElementById('questionsContainer');
+            const questionDiv = document.createElement('div');
+            questionDiv.id = `question-${questionCount}`;
+            questionDiv.style.cssText = 'background: #f9fafb; border-radius: 8px; padding: 15px; margin-bottom: 15px; border: 2px solid #e5e7eb;';
+
+            questionDiv.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                    <h4 style="margin: 0; color: #1f2937;">שאלה ${questionCount}</h4>
+                    <button type="button" class="btn-danger" style="padding: 6px 12px;" onclick="removeQuestion(${questionCount})">הסר</button>
+                </div>
+
+                <div class="form-group">
+                    <label>טקסט השאלה:</label>
+                    <input type="text" class="question-text" placeholder="הכנס את השאלה" required>
+                </div>
+
+                <div class="form-group">
+                    <label>תיאור (אופציונלי):</label>
+                    <input type="text" class="question-description" placeholder="תיאור נוסף">
+                </div>
+
+                <div style="background: white; border-radius: 6px; padding: 12px; margin-top: 15px;">
+                    <label style="display: block; margin-bottom: 10px; font-weight: 600; color: #1f2937;">תשובות:</label>
+
+                    <div class="form-group">
+                        <label style="font-size: 0.9em;">תשובה 1:</label>
+                        <input type="text" class="answer-1" placeholder="תשובה 1" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-size: 0.9em;">תשובה 2:</label>
+                        <input type="text" class="answer-2" placeholder="תשובה 2" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-size: 0.9em;">תשובה 3:</label>
+                        <input type="text" class="answer-3" placeholder="תשובה 3" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-size: 0.9em; font-weight: 600;">התשובה הנכונה:</label>
+                        <select class="correct-answer" required>
+                            <option value="">בחר תשובה נכונה</option>
+                            <option value="0">תשובה 1</option>
+                            <option value="1">תשובה 2</option>
+                            <option value="2">תשובה 3</option>
+                        </select>
+                    </div>
+                </div>
+            `;
+
+            container.appendChild(questionDiv);
+        }
+
+        function removeQuestion(num) {
+            const element = document.getElementById(`question-${num}`);
+            if (element) {
+                element.remove();
+                if (questionCount === num) {
+                    questionCount--;
+                }
+            }
+        }
+
+        function submitManualQuiz(e) {
+            e.preventDefault();
+
+            const date = document.getElementById('manualDate').value;
+            const description = document.getElementById('manualDescription').value;
+            const questions = [];
+
+            for (let i = 1; i <= questionCount; i++) {
+                const qDiv = document.getElementById(`question-${i}`);
+                if (!qDiv) continue;
+
+                const question = {
+                    question: qDiv.querySelector('.question-text').value,
+                    description: qDiv.querySelector('.question-description').value,
+                    answers: [
+                        qDiv.querySelector('.answer-1').value,
+                        qDiv.querySelector('.answer-2').value,
+                        qDiv.querySelector('.answer-3').value
+                    ],
+                    correct: parseInt(qDiv.querySelector('.correct-answer').value)
+                };
+                questions.push(question);
+            }
+
+            if (questions.length === 0) {
+                alert('אנא הוסף לפחות שאלה אחת');
+                return;
+            }
+
+            submitQuiz(date, description, questions);
+        }
+
+        async function submitQuiz(date, description, questions) {
+            try {
+                const response = await fetch('/api/admin/create-quiz-manual', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        date: date,
+                        description: description,
+                        questions: questions
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('שגיאה: ' + data.error);
+                    return;
+                }
+
+                alert(`✅ הטופס נוצר בהצלחה!\n\nתאריך: ${data.date}\n\n🔗 לינק:\n${data.full_url}\n\nהלינק הועתק ללוח העריכה`);
+                navigator.clipboard.writeText(data.full_url);
+
+                // Reset form
+                document.getElementById('manualQuizForm').reset();
+                document.getElementById('questionsContainer').innerHTML = '';
+                questionCount = 0;
+
+                // Refresh lists
+                loadQuizzes();
+            } catch (error) {
+                console.error('Error:', error);
+                alert('שגיאה ביצירת הטופס');
+            }
         }
 
         // Load quizzes on init

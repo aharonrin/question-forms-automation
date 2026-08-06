@@ -74,8 +74,11 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             quiz_id TEXT UNIQUE NOT NULL,
             date_hebrew TEXT NOT NULL,
+            description TEXT,
+            questions_data TEXT,
             created_by TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (created_by) REFERENCES students(email)
         )
     ''')
@@ -784,12 +787,17 @@ def create_quiz_auto():
             conn.close()
             return jsonify({'error': 'Quiz already exists for this date'}), 400
 
+        # Get questions from sheets
+        sheets_data = get_sheets_data()
+        by_date = group_questions_by_date(sheets_data)
+        questions = by_date.get(date, [])
+
         # Create new quiz
         quiz_id = str(uuid.uuid4())[:12]
         c.execute('''
-            INSERT INTO quizzes (quiz_id, date_hebrew, created_by)
-            VALUES (?, ?, ?)
-        ''', (quiz_id, date, 'admin'))
+            INSERT INTO quizzes (quiz_id, date_hebrew, created_by, questions_data)
+            VALUES (?, ?, ?, ?)
+        ''', (quiz_id, date, 'admin', json.dumps(questions)))
         conn.commit()
         conn.close()
 
@@ -800,6 +808,102 @@ def create_quiz_auto():
             'url': f"/quiz/{quiz_id}",
             'full_url': request.host_url.rstrip('/') + f"/quiz/{quiz_id}"
         })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/admin/create-quiz-manual', methods=['POST'])
+def create_quiz_manual():
+    """Create quiz manually"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        data = request.json
+        date = data.get('date', '')
+        description = data.get('description', '')
+        questions = data.get('questions', [])
+
+        if not date or not questions:
+            return jsonify({'error': 'Date and questions are required'}), 400
+
+        # Create new quiz
+        quiz_id = str(uuid.uuid4())[:12]
+
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            INSERT INTO quizzes (quiz_id, date_hebrew, description, questions_data, created_by)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (quiz_id, date, description, json.dumps(questions), 'admin'))
+        conn.commit()
+        conn.close()
+
+        return jsonify({
+            'success': True,
+            'quiz_id': quiz_id,
+            'date': date,
+            'url': f"/quiz/{quiz_id}",
+            'full_url': request.host_url.rstrip('/') + f"/quiz/{quiz_id}"
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/admin/quiz/<quiz_id>')
+def get_admin_quiz(quiz_id):
+    """Get quiz details for admin editing"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            SELECT quiz_id, date_hebrew, description, questions_data FROM quizzes
+            WHERE quiz_id = ?
+        ''', (quiz_id,))
+        row = c.fetchone()
+        conn.close()
+
+        if not row:
+            return jsonify({'error': 'Quiz not found'}), 404
+
+        questions = json.loads(row[3]) if row[3] else []
+
+        return jsonify({
+            'quiz_id': row[0],
+            'date': row[1],
+            'description': row[2] or '',
+            'questions': questions
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/admin/quiz/<quiz_id>', methods=['PUT'])
+def update_admin_quiz(quiz_id):
+    """Update quiz"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        data = request.json
+        date = data.get('date', '')
+        description = data.get('description', '')
+        questions = data.get('questions', [])
+
+        if not date or not questions:
+            return jsonify({'error': 'Date and questions are required'}), 400
+
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            UPDATE quizzes
+            SET date_hebrew = ?, description = ?, questions_data = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE quiz_id = ?
+        ''', (date, description, json.dumps(questions), quiz_id))
+        conn.commit()
+        conn.close()
+
+        return jsonify({'success': True})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
