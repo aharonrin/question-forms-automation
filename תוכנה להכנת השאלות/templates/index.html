@@ -137,42 +137,76 @@
 
     <script src="{{ url_for('static', filename='script.js') }}"></script>
     <script>
-        // Override renderDateList to include create quiz buttons
-        const originalRenderDateList = app.renderDateList;
-        app.renderDateList = function(dates) {
-            const container = document.getElementById('dateList');
-            if (dates.length === 0) {
-                container.innerHTML = '<div class="loading">לא נמצאו תאריכים</div>';
-                return;
+        // Add missing functions and override renderDateList
+        setTimeout(() => {
+            // Add functions if not already present
+            if (!app.createQuizLink) {
+                app.createQuizLink = async function(date) {
+                    try {
+                        const response = await fetch('/api/create-quiz', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ date: date, email: this.email })
+                        });
+                        const data = await response.json();
+                        if (data.error) {
+                            this.showError(data.error);
+                            return;
+                        }
+                        const fullUrl = data.full_url;
+                        alert(`הלינק נוצר בהצלחה!\n\n${fullUrl}\n\nהלינק הועתק ללוח העריכה`);
+                        this.copyToClipboard(fullUrl);
+                    } catch (error) {
+                        console.error('Error:', error);
+                        this.showError('שגיאה ביצירת הלינק');
+                    }
+                };
             }
 
-            container.innerHTML = dates.map((date, idx) => `
-                <div class="date-card">
-                    <button type="button" class="date-btn" data-date="${idx}">
-                        ${date}
-                    </button>
-                    <button type="button" class="btn-create-quiz" data-date="${idx}" title="יצור לינק לטופס זה">
-                        🔗 יצור לינק
-                    </button>
-                </div>
-            `).join('');
+            if (!app.copyToClipboard) {
+                app.copyToClipboard = function(text) {
+                    navigator.clipboard.writeText(text).then(() => {}).catch(err => console.error('Failed to copy:', err));
+                };
+            }
 
-            const self = this;
-            dates.forEach((date, idx) => {
-                const btn = container.querySelector(`[data-date="${idx}"]`);
-                if (btn) {
-                    btn.addEventListener('click', () => self.selectDate(date));
+            // Override renderDateList to include create quiz buttons
+            const originalRenderDateList = app.renderDateList;
+            app.renderDateList = function(dates) {
+                const container = document.getElementById('dateList');
+                if (dates.length === 0) {
+                    container.innerHTML = '<div class="loading">לא נמצאו תאריכים</div>';
+                    return;
                 }
 
-                const createBtn = container.querySelector(`.btn-create-quiz[data-date="${idx}"]`);
-                if (createBtn) {
-                    createBtn.addEventListener('click', (e) => {
-                        e.preventDefault();
-                        self.createQuizLink(date);
-                    });
-                }
-            });
-        };
+                container.innerHTML = dates.map((date, idx) => `
+                    <div class="date-card">
+                        <button type="button" class="date-btn" data-date="${idx}">
+                            ${date}
+                        </button>
+                        <button type="button" class="btn-create-quiz" data-date="${idx}" title="יצור לינק לטופס זה">
+                            🔗 יצור לינק
+                        </button>
+                    </div>
+                `).join('');
+
+                const self = this;
+                dates.forEach((date, idx) => {
+                    const btn = container.querySelector(`[data-date="${idx}"]`);
+                    if (btn) {
+                        btn.addEventListener('click', () => self.selectDate(date));
+                    }
+
+                    const createBtn = container.querySelector(`.btn-create-quiz[data-date="${idx}"]`);
+                    if (createBtn) {
+                        createBtn.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            self.createQuizLink(date);
+                        });
+                    }
+                });
+            };
+        }, 100);
     </script>
 </body>
 </html>
