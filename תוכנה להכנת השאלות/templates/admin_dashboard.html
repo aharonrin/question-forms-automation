@@ -341,11 +341,50 @@
             </div>
         </div>
 
+        <!-- Stats Modal -->
+        <div id="statsModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; overflow-y: auto;">
+            <div style="background: white; margin: 30px auto; max-width: 600px; border-radius: 12px; padding: 30px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+                    <h2 style="margin: 0;">📊 סטטיסטיקות</h2>
+                    <button type="button" class="btn-danger" onclick="closeStats()" style="padding: 8px 16px;">סגור</button>
+                </div>
+
+                <div id="statsContent" style="color: #6b7280;">
+                    <p style="text-align: center;">טוען...</p>
+                </div>
+            </div>
+        </div>
+
         <!-- Settings Tab -->
         <div id="settings" class="tab-content">
-            <div class="settings-form">
-                <h2>הגדרות Google Sheets</h2>
-                <p style="color: #6b7280; margin-bottom: 20px;">בחר אילו עמודות להשתמש לשאיבת המידע:</p>
+            <div style="display: grid; gap: 30px;">
+                <!-- Password Settings -->
+                <div class="settings-form">
+                    <h2>🔐 שינוי סיסמא</h2>
+                    <form id="passwordForm" onsubmit="changePassword(event)">
+                        <div class="form-group">
+                            <label for="oldPassword">סיסמא קודמת:</label>
+                            <input type="password" id="oldPassword" name="oldPassword" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="newPassword">סיסמא חדשה:</label>
+                            <input type="password" id="newPassword" name="newPassword" placeholder="לפחות 6 תווים" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="confirmPassword">אישור סיסמא:</label>
+                            <input type="password" id="confirmPassword" name="confirmPassword" required>
+                        </div>
+
+                        <button type="submit" class="btn-primary" style="width: 100%;">שנה סיסמא</button>
+                    </form>
+                </div>
+
+                <!-- Google Sheets Settings -->
+                <div class="settings-form">
+                    <h2>⚙️ הגדרות Google Sheets</h2>
+                    <p style="color: #6b7280; margin-bottom: 20px;">בחר אילו עמודות להשתמש לשאיבת המידע:</p>
 
                 <div class="form-group">
                     <label for="dateColumn">עמודה של תאריך עברי:</label>
@@ -416,7 +455,8 @@
                     </select>
                 </div>
 
-                <button class="btn-primary" onclick="saveSettings()" style="width: 100%; margin-top: 20px;">💾 שמור הגדרות</button>
+                    <button class="btn-primary" onclick="saveSettings()" style="width: 100%; margin-top: 20px;">💾 שמור הגדרות</button>
+                </div>
             </div>
         </div>
     </div>
@@ -467,7 +507,9 @@
                         <p><strong>נוצר:</strong> ${new Date(quiz.created_at).toLocaleString('he-IL')}</p>
                         <div class="quiz-card-actions">
                             <button class="btn-small primary" onclick="copyLink('${window.location.origin}${quiz.url}')">📋 העתק לינק</button>
-                            <button class="btn-small" onclick="editQuiz('${quiz.id}')">✏️ עדכן</button>
+                            <button class="btn-small" onclick="editQuiz('${quiz.quiz_id}')">✏️ עדכן</button>
+                            <button class="btn-small" onclick="viewStats('${quiz.quiz_id}')">📊 סטטיסטיקות</button>
+                            <button class="btn-small" style="background: #fee; color: #c33;" onclick="deleteQuiz('${quiz.quiz_id}')">🗑️ מחק</button>
                         </div>
                     </div>
                 `).join('');
@@ -558,6 +600,49 @@
         // Save settings
         function saveSettings() {
             alert('ההגדרות נשמרו בהצלחה!');
+        }
+
+        // Change password
+        async function changePassword(e) {
+            e.preventDefault();
+
+            const oldPassword = document.getElementById('oldPassword').value;
+            const newPassword = document.getElementById('newPassword').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+
+            if (newPassword.length < 6) {
+                alert('סיסמא חדשה חייבת להיות לפחות 6 תווים');
+                return;
+            }
+
+            if (newPassword !== confirmPassword) {
+                alert('הסיסמאות לא תואמות');
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/admin/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        old_password: oldPassword,
+                        new_password: newPassword
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('שגיאה: ' + data.error);
+                    return;
+                }
+
+                alert('✅ ' + data.message);
+                document.getElementById('passwordForm').reset();
+            } catch (error) {
+                console.error('Error:', error);
+                alert('שגיאה בשינוי הסיסמא');
+            }
         }
 
         // Manual quiz creation
@@ -700,6 +785,145 @@
                 alert('שגיאה ביצירת הטופס');
             }
         }
+
+        // Edit quiz
+        async function editQuiz(quizId) {
+            try {
+                const response = await fetch(`/api/admin/quiz/${quizId}`);
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('שגיאה: ' + data.error);
+                    return;
+                }
+
+                // Populate form
+                document.getElementById('manualDate').value = data.date;
+                document.getElementById('manualDescription').value = data.description;
+                document.getElementById('questionsContainer').innerHTML = '';
+                questionCount = 0;
+
+                // Add questions
+                data.questions.forEach(q => {
+                    addQuestion();
+                    const qDiv = document.getElementById(`question-${questionCount}`);
+                    qDiv.querySelector('.question-text').value = q.question;
+                    qDiv.querySelector('.question-description').value = q.description || '';
+                    qDiv.querySelector('.answer-1').value = q.answers[0];
+                    qDiv.querySelector('.answer-2').value = q.answers[1];
+                    qDiv.querySelector('.answer-3').value = q.answers[2];
+                    qDiv.querySelector('.correct-answer').value = q.correct;
+                });
+
+                // Switch to manual mode
+                switchTab('create');
+                switchCreateMode('manual');
+
+                alert('📝 עדכן את הטופס והלחץ "יצור טופס" כדי לשמור');
+            } catch (error) {
+                console.error('Error:', error);
+                alert('שגיאה בטעינת הטופס');
+            }
+        }
+
+        // Delete quiz
+        async function deleteQuiz(quizId) {
+            if (!confirm('האם אתה בטוח שרוצה למחוק את הטופס? לא ניתן לחזור על כך.')) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`/api/admin/quiz/${quizId}`, {
+                    method: 'DELETE'
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('שגיאה: ' + data.error);
+                    return;
+                }
+
+                alert('✅ הטופס נמחק בהצלחה');
+                loadQuizzes();
+            } catch (error) {
+                console.error('Error:', error);
+                alert('שגיאה במחיקת הטופס');
+            }
+        }
+
+        // View stats
+        async function viewStats(quizId) {
+            try {
+                const response = await fetch(`/api/admin/quiz/${quizId}/stats`);
+                const data = await response.json();
+
+                if (data.error) {
+                    alert('שגיאה: ' + data.error);
+                    return;
+                }
+
+                let statsHTML = `
+                    <div style="background: #f9fafb; border-radius: 8px; padding: 15px; margin-bottom: 20px;">
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+                            <div style="background: white; padding: 12px; border-radius: 6px; text-align: center;">
+                                <p style="margin: 0 0 5px 0; color: #6b7280; font-size: 0.9em;">סה"כ תשובות</p>
+                                <p style="margin: 0; font-size: 1.8em; font-weight: 600; color: #667eea;">${data.total_responses}</p>
+                            </div>
+                            <div style="background: white; padding: 12px; border-radius: 6px; text-align: center;">
+                                <p style="margin: 0 0 5px 0; color: #6b7280; font-size: 0.9em;">ציון ממוצע</p>
+                                <p style="margin: 0; font-size: 1.8em; font-weight: 600; color: #10b981;">${data.average_score}%</p>
+                            </div>
+                            <div style="background: white; padding: 12px; border-radius: 6px; text-align: center;">
+                                <p style="margin: 0 0 5px 0; color: #6b7280; font-size: 0.9em;">ציון גבוה</p>
+                                <p style="margin: 0; font-size: 1.8em; font-weight: 600; color: #10b981;">${data.highest_score}%</p>
+                            </div>
+                            <div style="background: white; padding: 12px; border-radius: 6px; text-align: center;">
+                                <p style="margin: 0 0 5px 0; color: #6b7280; font-size: 0.9em;">ציון נמוך</p>
+                                <p style="margin: 0; font-size: 1.8em; font-weight: 600; color: #ef4444;">${data.lowest_score}%</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h4 style="margin-top: 20px; margin-bottom: 10px; color: #1f2937;">📋 פירוט תשובות:</h4>
+                `;
+
+                if (data.responses.length === 0) {
+                    statsHTML += '<p style="color: #6b7280; text-align: center;">אין תשובות עדיין</p>';
+                } else {
+                    statsHTML += '<div style="max-height: 300px; overflow-y: auto;">';
+                    data.responses.forEach(response => {
+                        statsHTML += `
+                            <div style="background: white; padding: 10px; border-radius: 6px; margin-bottom: 8px; border-left: 4px solid #667eea;">
+                                <p style="margin: 0 0 4px 0; font-weight: 600; color: #1f2937;">${response.email}</p>
+                                <p style="margin: 0; color: #6b7280; font-size: 0.9em;">
+                                    ציון: <strong>${response.score}%</strong> |
+                                    תאריך: ${new Date(response.date).toLocaleString('he-IL')}
+                                </p>
+                            </div>
+                        `;
+                    });
+                    statsHTML += '</div>';
+                }
+
+                document.getElementById('statsContent').innerHTML = statsHTML;
+                document.getElementById('statsModal').style.display = 'block';
+            } catch (error) {
+                console.error('Error:', error);
+                alert('שגיאה בטעינת הסטטיסטיקות');
+            }
+        }
+
+        function closeStats() {
+            document.getElementById('statsModal').style.display = 'none';
+        }
+
+        // Close modal when clicking outside
+        document.getElementById('statsModal').addEventListener('click', (e) => {
+            if (e.target.id === 'statsModal') {
+                closeStats();
+            }
+        });
 
         // Load quizzes on init
         loadQuizzes();

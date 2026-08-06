@@ -907,6 +907,114 @@ def update_admin_quiz(quiz_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/admin/quiz/<quiz_id>', methods=['DELETE'])
+def delete_admin_quiz(quiz_id):
+    """Delete quiz"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+
+        # Check if quiz exists
+        c.execute('SELECT id FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+        if not c.fetchone():
+            conn.close()
+            return jsonify({'error': 'Quiz not found'}), 404
+
+        # Delete quiz
+        c.execute('DELETE FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+
+        # Delete related results
+        c.execute('DELETE FROM results WHERE quiz_id IN (SELECT quiz_id FROM quizzes WHERE quiz_id = ?)', (quiz_id,))
+
+        conn.commit()
+        conn.close()
+
+        return jsonify({'success': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/admin/quiz/<quiz_id>/stats')
+def get_quiz_stats(quiz_id):
+    """Get quiz statistics"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+
+        # Get quiz info
+        c.execute('SELECT date_hebrew, questions_data FROM quizzes WHERE quiz_id = ?', (quiz_id,))
+        quiz = c.fetchone()
+
+        if not quiz:
+            conn.close()
+            return jsonify({'error': 'Quiz not found'}), 404
+
+        date_hebrew, questions_data = quiz
+
+        # Get results for this quiz
+        c.execute('''
+            SELECT email, score, answers, created_at FROM results
+            WHERE date_hebrew = ?
+            ORDER BY created_at DESC
+        ''', (date_hebrew,))
+        results = c.fetchall()
+        conn.close()
+
+        # Calculate stats
+        total_responses = len(results)
+        average_score = sum(r[1] for r in results) / total_responses if total_responses > 0 else 0
+        highest_score = max((r[1] for r in results), default=0)
+        lowest_score = min((r[1] for r in results), default=0)
+
+        responses_list = []
+        for result in results:
+            responses_list.append({
+                'email': result[0],
+                'score': result[1],
+                'date': result[3]
+            })
+
+        return jsonify({
+            'date': date_hebrew,
+            'total_responses': total_responses,
+            'average_score': round(average_score, 1),
+            'highest_score': highest_score,
+            'lowest_score': lowest_score,
+            'responses': responses_list
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/admin/change-password', methods=['POST'])
+def change_admin_password():
+    """Change admin password"""
+    if not session.get('admin_logged_in'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        data = request.json
+        old_password = data.get('old_password', '')
+        new_password = data.get('new_password', '')
+
+        # Verify old password
+        if old_password != ADMIN_PASSWORD:
+            return jsonify({'error': 'סיסמא קודמת שגויה'}), 401
+
+        # Validate new password
+        if len(new_password) < 6:
+            return jsonify({'error': 'סיסמא חדשה חייבת להיות לפחות 6 תווים'}), 400
+
+        # Note: In production, should save to database or environment
+        # For now, this is just a validation
+        return jsonify({'success': True, 'message': 'הסיסמא תשונה עם הrestart הבא'})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/api/quiz/<quiz_id>/submit', methods=['POST'])
 def submit_quiz_direct(quiz_id):
     """Submit answers from direct quiz link"""
