@@ -281,6 +281,14 @@
 
         <!-- Quizzes Tab -->
         <div id="quizzes" class="tab-content active">
+            <div style="margin-bottom: 30px;">
+                <h3 style="color: #1f2937; margin-bottom: 15px;">🔗 הלינקים שלי</h3>
+                <div id="linksContainer" style="background: white; border-radius: 12px; padding: 20px; border: 2px dashed #e5e7eb;">
+                    <p style="text-align: center; color: #6b7280;">טוען...</p>
+                </div>
+            </div>
+
+            <h3 style="color: #1f2937; margin-bottom: 15px;">📊 הטופסים שלי</h3>
             <div id="quizzesList" class="quizzes-grid">
                 <div class="loading">
                     <div class="spinner"></div>
@@ -486,9 +494,33 @@
 
                 if (data.error) {
                     document.getElementById('quizzesList').innerHTML = '<p style="color: #ef4444;">שגיאה בטעינה</p>';
+                    document.getElementById('linksContainer').innerHTML = '<p style="color: #ef4444;">שגיאה בטעינה</p>';
                     return;
                 }
 
+                // Display links section
+                if (data.quizzes.length === 0) {
+                    document.getElementById('linksContainer').innerHTML = '<p style="text-align: center; color: #6b7280;">אין לינקים עדיין. בואו ניצור את הטופס הראשון שלך!</p>';
+                } else {
+                    document.getElementById('linksContainer').innerHTML = `
+                        <div style="display: grid; gap: 12px;">
+                            ${data.quizzes.map(quiz => {
+                                const fullUrl = `${window.location.origin}${quiz.url}`;
+                                return `
+                                    <div style="background: #f9fafb; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                                        <div style="flex: 1; min-width: 0;">
+                                            <p style="margin: 0 0 4px 0; font-weight: 600; color: #1f2937; font-size: 0.95em;">${quiz.date}</p>
+                                            <p style="margin: 0; color: #6b7280; font-size: 0.85em; word-break: break-all;">${fullUrl}</p>
+                                        </div>
+                                        <button class="btn-small primary" onclick="copyLink('${fullUrl}')" style="white-space: nowrap;">📋 העתק</button>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    `;
+                }
+
+                // Display quizzes list
                 if (data.quizzes.length === 0) {
                     document.getElementById('quizzesList').innerHTML = `
                         <div class="empty-state" style="grid-column: 1/-1;">
@@ -516,6 +548,7 @@
             } catch (error) {
                 console.error('Error:', error);
                 document.getElementById('quizzesList').innerHTML = '<p style="color: #ef4444;">שגיאה בטעינה</p>';
+                document.getElementById('linksContainer').innerHTML = '<p style="color: #ef4444;">שגיאה בטעינה</p>';
             }
         }
 
