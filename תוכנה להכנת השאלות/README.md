@@ -118,3 +118,4 @@ MIT — Feel free to use and modify
 ## 👤 Author
 
 Created for Hebrew education automation
+# Updated deployment
