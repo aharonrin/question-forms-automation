@@ -279,8 +279,27 @@
             <button class="tab-button" onclick="switchTab('settings')">⚙️ הגדרות Google Sheets</button>
         </div>
 
+        <!-- Quick action button for mobile -->
+        <div style="margin-bottom: 20px; display: none;" id="quickCreateButton">
+            <button class="btn-primary" onclick="switchTab('create')" style="width: 100%;">➕ יצור טופס חדש</button>
+        </div>
+
         <!-- Quizzes Tab -->
         <div id="quizzes" class="tab-content active">
+            <!-- Create Quiz Buttons -->
+            <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 12px; padding: 25px; margin-bottom: 30px; color: white;">
+                <h2 style="margin: 0 0 15px 0; color: white; font-size: 1.5em;">➕ יצור טופס חדש</h2>
+                <p style="margin: 0 0 20px 0; opacity: 0.9;">בחר דרך ליצור טופס:</p>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+                    <button class="btn-primary" onclick="switchTab('create'); setTimeout(() => switchCreateMode('auto'), 100)" style="background: white; color: #667eea; border: none; padding: 15px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 1em;">
+                        📊 Pull מ-Google Sheets
+                    </button>
+                    <button class="btn-primary" onclick="switchTab('create'); setTimeout(() => switchCreateMode('manual'), 100)" style="background: white; color: #667eea; border: none; padding: 15px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 1em;">
+                        ✏️ יצירה ידנית
+                    </button>
+                </div>
+            </div>
+
             <div style="margin-bottom: 30px;">
                 <h3 style="color: #1f2937; margin-bottom: 15px;">🔗 הלינקים שלי</h3>
                 <div id="linksContainer" style="background: white; border-radius: 12px; padding: 20px; border: 2px dashed #e5e7eb;">
